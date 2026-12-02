@@ -81,10 +81,18 @@ else fail "doom doctor" "doom binary missing at $DOOM — run \`sys install\`"; 
 
 # 6. core tools on PATH
 missing=()
-for t in rg fd jq node dotnet nu sys emacsclient mmdc hack pi; do command -v "$t" >/dev/null 2>&1 || missing+=("$t"); done
+for t in rg fd jq node dotnet nu sys emacsclient mmdc hack pi docker; do command -v "$t" >/dev/null 2>&1 || missing+=("$t"); done
 [[ -x "$HOME/.dotnet/tools/csharpier" ]] || missing+=(csharpier)
-if [[ ${#missing[@]} -eq 0 ]]; then pass "tools" "rg fd jq node dotnet nu sys csharpier mmdc hack pi"
+if [[ ${#missing[@]} -eq 0 ]]; then pass "tools" "rg fd jq node dotnet nu sys csharpier mmdc hack pi docker"
 else fail "tools" "missing: ${missing[*]} — run \`sys install\`"; fi
+
+# Client-only Docker is healthy when the CLI and Compose plugin load. Do not
+# contact a daemon: remote contexts are private, optional configuration.
+if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+  pass "docker compose" "client plugin available"
+else
+  fail "docker compose" "CLI plugin unavailable — run scripts/install-docker-cli.sh"
+fi
 
 # Nushell remains optional as the login shell, but its managed autoload entry must work.
 if command -v nu >/dev/null 2>&1; then

@@ -62,4 +62,4 @@
 
 (map! :leader
       (:prefix "t"
-       :desc "Toggles" "n" #'my/toggles-transient))
+       :desc "Toggle dashboard" "t" #'my/toggles-transient))

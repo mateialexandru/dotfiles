@@ -95,9 +95,10 @@ Return nil when no matching document is installed so Doom can try its next
 
 (map! :leader
       (:prefix ("h" . "help")
-       :desc "DevDocs lookup"  "D" #'devdocs-lookup
-       :desc "Install DevDocs" "I" #'devdocs-install
-       :desc "Update DevDocs"  "U" #'devdocs-update-all
-       :desc "Browse DevDocs"  "P" #'devdocs-peruse))
+       (:prefix ("d" . "DevDocs")
+        :desc "Lookup"  "l" #'devdocs-lookup
+        :desc "Install" "i" #'devdocs-install
+        :desc "Update"  "u" #'devdocs-update-all
+        :desc "Browse"  "b" #'devdocs-peruse)))
 
 ;;; config-devdocs.el ends here

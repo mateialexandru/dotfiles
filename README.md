@@ -135,7 +135,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/mateialexandru/dotfiles/
 To install the editor/tooling baseline without LM Studio or the
 optional local model set, append `-- --skip-llm`.
 
-Bootstraps prerequisites (Git, Curl, Unzip), clones the repo to `~/Source/dotfiles`, then installs Homebrew, Doom Emacs and its dependencies. Doom's official Ghostel module provides modern terminal emulation through `libghostty-vt`; macOS installation also provisions its pinned native module automatically. On macOS, the installer sets up `emacs-plus@31` as a daemon + `Emacs Client.app`. It also builds the `hack` worktree tool and the cross-platform `sys` operations CLI, appends a `Host *.ts.net` SSH ControlMaster block to `~/.ssh/config` so TRAMP and the Emacs remote-terminal workflow reconnect fast to tailnet hosts (see ADR-011), and links `config/git/ignore` to `~/.config/git/ignore`. On macOS it installs the optional local LLM layer unless `--skip-llm` is supplied.
+Bootstraps prerequisites (Git, Curl, Unzip), clones the repo to `~/Source/dotfiles`, then installs Homebrew, Doom Emacs and its dependencies. Doom's official Ghostel module provides modern terminal emulation through `libghostty-vt`; macOS installation also provisions its pinned native module automatically. On macOS, the installer sets up `emacs-plus@31` as a daemon + `Emacs Client.app`. It also builds the `hack` worktree tool and the cross-platform `sys` operations CLI, installs the Docker CLI and Compose plugin without Docker Desktop or a local daemon (ADR-025), appends a `Host *.ts.net` SSH ControlMaster block to `~/.ssh/config` so TRAMP and the Emacs remote-terminal workflow reconnect fast to tailnet hosts (see ADR-011), and links `config/git/ignore` to `~/.config/git/ignore`. On macOS it installs the optional local LLM layer unless `--skip-llm` is supplied.
 
 ### Windows
 
@@ -646,6 +646,42 @@ delegates the requested argument unchanged to that override, which owns private
 aliases, repository context and optional agent arguments. Missing overrides fail
 explicitly. Keep those settings and paths outside this public repository.
 
+## Docker in Emacs
+
+The installer provides the Docker CLI and Compose plugin, but deliberately does
+not install Docker Desktop or a local daemon. Configure local or SSH-backed
+contexts outside this public repository, then use Doom's `SPC o D` Docker
+dashboard to inspect the selected engine. The installer preserves existing
+contexts and Docker client credentials when reconciling Compose plugin discovery.
+
+## Remote files in Emacs
+
+For `/ssh:` paths, OpenSSH gets two seconds for the TCP connection and initial
+handshake. TRAMP also sets a two-second login timeout, excluding time spent at a
+password prompt. Press `C-g` to interrupt a pending remote file operation. If
+an established connection has gone stale, use
+`M-x tramp-cleanup-this-connection` from a buffer on that host before retrying.
+
+Remote workflows live under the mnemonic `SPC o h` (host) prefix: `f` opens the
+host's home through TRAMP/Dired and `t` opens a persistent tmux session. The tmux
+command is batteries-included: when no remote binary exists, it first offers to
+install tmux with the host's supported package manager inside Ghostel, where an
+interactive `sudo` prompt remains visible. After that process exits, Emacs verifies
+that `tmux -V` succeeds, copies the shared config, and only then presents existing
+sessions as completion candidates; typing a new name creates it. The verified
+session reuses the provisioning terminal buffer. Attachments advertise the portable
+`xterm-256color` terminal, so remote hosts do not need Ghostty's terminfo entry; an
+unexpected tmux error remains visible instead of closing immediately. The host picker
+is populated from live Tailscale status rather than a static inventory.
+
+## Personal Doom keymap refresher
+
+`SPC h k` opens a compact inventory of the custom command groups from the public
+configuration and active private layers. Doom's dashboard repeats the highest-value
+prefixes—hosts (`SPC o h`), LLMs (`SPC o l`), DevDocs (`SPC h d`), and the toggle
+menu (`SPC t t`)—as a lightweight memory aid. Press any prefix and pause to see
+its current commands through Which-Key.
+
 ## Mermaid diagrams in Emacs
 
 Mermaid is rendered locally with `mmdc`; diagram source is never sent to a
@@ -662,8 +698,8 @@ remote service.
 - In either Org or Markdown, `SPC m v` toggles a pristine reading view. It hides
   Mermaid source while keeping the rendered diagram visible; press it again to
   return to editing. In Org, non-Mermaid source blocks are left alone.
-- Inline previews use 90% of the narrowest window showing their buffer, preserve
-  aspect ratio, and stay centered when frames or splits are resized.
+- Inline previews use up to 95% of the narrowest visible graphical window's
+  text width, preserve aspect ratio, and stay centered when resized.
 - In standalone `.mmd` or `.mermaid` files, Mermaid mode compiles to SVG.
 
 Automatic Markdown previews are disabled over TRAMP. Org blocks remain
@@ -671,6 +707,29 @@ explicitly executed rather than running merely because a document was opened.
 See `docs/decisions/016-mermaid-previews.md` for the design and safety rationale.
 The hands-on Org workflow is available as
 [`docs/howto/howto-mermaid.org`](docs/howto/howto-mermaid.org).
+
+## Inline images in Org and Markdown
+
+Inline previews use up to 95% of the document's text width. Standalone images
+are centered by default. SVGs can scale up to the available width. Raster
+previews, such as PNG and JPEG, are capped at 1,600 pixels and automatically
+sized rasters stay at or below their native width. Markdown's Mermaid previews
+use the same raster limit. All previews preserve aspect ratio.
+
+In Org, use `#+ATTR_ORG: :width 600` above an image link to request a specific
+width. The image shrinks in narrow windows to leave room for the margins.
+In Markdown, use `SPC m i` to toggle regular inline images.
+
+Previews adapt about 200 ms after resizing a graphical Emacs window or
+changing the layout. Previews are shared across windows showing the same
+buffer, so sizing uses the narrowest visible graphical window across client
+frames.
+
+Left-click a local file or attachment preview to open the original in the
+desktop's default viewer. Right-click to open it, copy its absolute path,
+reveal it in the file manager, or refresh it after editing the image on disk.
+On Linux, Reveal opens the containing folder. Excalidraw previews open the
+editor, and YouTube thumbnails open the video.
 
 ## YouTube links in Org
 
