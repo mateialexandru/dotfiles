@@ -68,7 +68,7 @@ Commands:\n  \
   update            upgrade packages, tools, and Doom\n  \
   check [provider]  validate baseline + providers, or one provider\n  \
   status [provider] show registered providers' read-only status\n  \
-  doom <action>     run Doom-specific operations (sync, doctor)\n  \
+  doom <action>     run Doom-specific operations (sync, doctor, upgrade)\n  \
   restart [seconds] notify, wait, restart Emacs (macOS/Windows)\n  \
   vanilla           launch Emacs without configuration\n  \
   llm <action>      manage macOS LM Studio/MLX\n  \
@@ -335,13 +335,13 @@ fn platform_script(name: &str, args: &[OsString]) -> Result<u8> {
 
 fn doom_command(args: &[OsString]) -> Result<u8> {
     let Some((action, rest)) = args.split_first() else {
-        return Err("doom requires an action: sync or doctor".into());
+        return Err("doom requires an action: sync, doctor or upgrade".into());
     };
     let action = action.to_string_lossy();
     match action.as_ref() {
-        "sync" | "doctor" => doom(action.as_ref(), rest),
+        "sync" | "doctor" | "upgrade" => doom(action.as_ref(), rest),
         other => Err(format!(
-            "unknown doom action '{other}' (expected sync or doctor)"
+            "unknown doom action '{other}' (expected sync, doctor or upgrade)"
         )),
     }
 }
@@ -357,6 +357,8 @@ fn doom(action: &str, args: &[OsString]) -> Result<u8> {
             OsString::from(action),
             OsString::from("-DoomDirectory"),
             directory.into_os_string(),
+            OsString::from("-EmacsExecutable"),
+            OsString::new(),
         ];
         command_args.extend_from_slice(args);
         ps_script(&script, &command_args, &root)

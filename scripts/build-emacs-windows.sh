@@ -5,11 +5,28 @@ stage=$1
 root=$(cygpath -u "$2")
 revision=$3
 jobs=$4
-shift 4
-prefix=mingw-w64-ucrt-x86_64
+architecture=$5
+shift 5
+case "$architecture" in
+x64)
+  prefix=mingw-w64-ucrt-x86_64
+  compiler=gcc
+  cxx=g++
+  triple=x86_64-w64-mingw32
+  compiler_packages=("$prefix-gcc" "$prefix-libgccjit")
+  ;;
+arm64)
+  prefix=mingw-w64-clang-aarch64
+  compiler=clang
+  cxx=clang++
+  triple=aarch64-w64-mingw32
+  compiler_packages=("$prefix-clang" "$prefix-binutils")
+  ;;
+*) echo "Unsupported build architecture: $architecture" >&2; exit 1 ;;
+esac
 packages=(
   autoconf automake make texinfo git diffutils patch tar gzip findutils
-  "$prefix-gcc" "$prefix-libgccjit" "$prefix-pkgconf" "$prefix-texinfo"
+  "${compiler_packages[@]}" "$prefix-pkgconf" "$prefix-texinfo"
   "$prefix-gnutls" "$prefix-libtree-sitter" "$prefix-libxml2" "$prefix-sqlite"
   "$prefix-librsvg" "$prefix-libwebp" "$prefix-giflib" "$prefix-libjpeg-turbo"
   "$prefix-libpng" "$prefix-libtiff" "$prefix-lcms2" "$prefix-harfbuzz"
@@ -18,6 +35,10 @@ packages=(
 
 case "$stage" in
 update)
+  if [[ ! -s /etc/pacman.d/gnupg/pubring.gpg ]]; then
+    pacman-key --init
+    pacman-key --populate msys2
+  fi
   # A fresh shell finishes updates after the MSYS2 core runtime is replaced.
   pacman -Syu --noconfirm
   ;;
@@ -60,13 +81,40 @@ source)
 build)
   candidate=$(cygpath -u "$1")
   shift
-  export CC=gcc CXX=g++ CFLAGS=-O2 CXXFLAGS=-O2 CPPFLAGS='' LDFLAGS='' PKG_CONFIG=pkg-config
-  cd "$root/source"
-  ./autogen.sh
+  export CC="$compiler" CXX="$cxx" CFLAGS=-O2 CXXFLAGS=-O2 CPPFLAGS='' LDFLAGS='' PKG_CONFIG=pkg-config
   mkdir -p "$candidate/build" "$candidate/install"
+  source_dir="$root/source"
+  if [[ "$architecture" == arm64 ]]; then
+    source_dir="$candidate/source"
+    mkdir -p "$source_dir"
+    git -C "$root/source" archive "$revision" | tar -xf - -C "$source_dir"
+    (cd "$root/arm64-inputs" && sha256sum --check inputs.sha256)
+    cd "$source_dir"
+    while read -r _checksum name; do
+      [[ "$name" == *.patch ]] || continue
+      input="$root/arm64-inputs/$name"
+      if patch --dry-run --batch --forward --fuzz=0 -p1 -i "$input" >/dev/null 2>&1; then
+        patch --batch --forward --fuzz=0 -p1 -i "$input"
+      elif patch --dry-run --batch --reverse --fuzz=0 -p1 -i "$input" >/dev/null 2>&1; then
+        echo "Already upstream: $(basename "$input")"
+      else
+        echo "Pinned ARM64 portability input does not match the source: $input" >&2
+        exit 1
+      fi
+    done < "$root/arm64-inputs/inputs.sha256"
+    cp "$root/arm64-inputs/emacs-ARM64.manifest" nt/
+    export CFLAGS='-O2 -Wno-incompatible-pointer-types' LDFLAGS=-lpthread
+  fi
+  cd "$source_dir"
+  ./autogen.sh
   cd "$candidate/build"
-  "$root/source/configure" --prefix="$candidate/install" \
-    --host=x86_64-w64-mingw32 --build=x86_64-w64-mingw32 "$@"
+  if [[ "$architecture" == arm64 ]]; then
+    ../source/configure --prefix="$(cygpath -m "$candidate/install")" \
+      --host="$triple" --build="$triple" "$@"
+  else
+    "$source_dir/configure" --prefix="$candidate/install" \
+      --host="$triple" --build="$triple" "$@"
+  fi
   make -j"$jobs"
   # Windows login names may need domain qualification; numeric ownership is unambiguous.
   LOGNAME=$(id -u) make install

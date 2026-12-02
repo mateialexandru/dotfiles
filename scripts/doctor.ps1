@@ -10,6 +10,7 @@ param(
 . "$PSScriptRoot\emacs-paths.ps1"
 . "$PSScriptRoot\uv-security.ps1"
 . "$PSScriptRoot\python-windows.ps1"
+. "$PSScriptRoot\install-state.ps1"
 
 $initialProcessPath = $env:PATH
 try {
@@ -32,10 +33,9 @@ $coreTools = @(
 )
 
 $devTools = @(
-    @{ Name = "ctags"; Fix = "winget install UniversalCtags.Ctags" }
     @{ Name = "node"; Fix = "winget install OpenJS.NodeJS.LTS" }
     @{ Name = "npm"; Fix = "winget install OpenJS.NodeJS.LTS" }
-    @{ Name = "dotnet"; Fix = "winget install Microsoft.DotNet.SDK.8" }
+    @{ Name = "dotnet-sdk-10"; Manual = $true; Fix = "winget install --id Microsoft.DotNet.SDK.10 -e --source winget --no-upgrade" }
     @{ Name = "jq"; Fix = "winget install jqlang.jq" }
     @{ Name = "magick"; Fix = "winget install ImageMagick.ImageMagick" }
     @{ Name = "cmake"; Fix = "winget install Kitware.CMake" }
@@ -49,7 +49,8 @@ $devTools = @(
     @{ Name = "excalidraw-dir"; Fix = "New-Item -ItemType Directory -Force -Path (Join-Path `$env:USERPROFILE 'Documents\org\excalidraw') | Out-Null" }
     @{ Name = "python"; Manual = $true; Fix = "& `"$PSScriptRoot\install-python-runtime.ps1`" -AllowDownloads" }
     @{ Name = "uv"; Manual = $true; Fix = "& `"$PSScriptRoot\install-python-runtime.ps1`" -AllowDownloads" }
-    @{ Name = "pyright"; Manual = $true; Fix = "& `"$PSScriptRoot\install-python-tools.ps1`" -AllowUvDownloads -PyrightVersion <exact-version>" }
+    @{ Name = "pyright"; Manual = $true; Fix = "& `"$PSScriptRoot\install-python-tools.ps1`" -AllowPyrightDownloads" }
+    @{ Name = "gnuplot"; Manual = $true; Fix = "& `"$PSScriptRoot\install-gnuplot.ps1`" -AllowElevation" }
     @{ Name = "ruff"; Manual = $true; Fix = "& `"$PSScriptRoot\install-ruff-windows.ps1`" -AllowDownloads" }
     @{ Name = "rust-analyzer"; Fix = "rustup component add rust-analyzer" }
     @{ Name = "typescript-language-server"; Fix = "npm install -g typescript-language-server" }
@@ -92,23 +93,6 @@ function Find-Cmake {
     )
 }
 
-function Find-UniversalCtags {
-    # Check if ctags is Universal Ctags (not Emacs etags)
-    $ctags = Get-Command ctags -ErrorAction SilentlyContinue
-    if ($ctags) {
-        $ver = & $ctags.Source --version 2>$null | Select-Object -First 1
-        if ($ver -match "Universal Ctags") { return $ctags.Source }
-    }
-    # Check winget links location
-    $wingetCtags = "$env:LOCALAPPDATA\Microsoft\WinGet\Links\ctags.exe"
-    if (Test-Path $wingetCtags) {
-        $ver = & $wingetCtags --version 2>$null | Select-Object -First 1
-        if ($ver -match "Universal Ctags") { return $wingetCtags }
-    }
-    return $null
-}
-
-
 function Find-RoslynLsp {
     $dll = Join-Path $env:LOCALAPPDATA "roslyn-lsp\Microsoft.CodeAnalysis.LanguageServer.dll"
     if (Test-Path $dll) { return $dll }
@@ -131,11 +115,6 @@ function Get-ToolVersion($name) {
             "shellcheck" { & shellcheck --version 2>$null | Where-Object { $_ -match "version:" } }
             "shfmt" { & shfmt --version 2>$null }
             "dot" { & dot -V 2>&1 | ForEach-Object { "$_" } }
-            "ctags" {
-                # Must be Universal Ctags, not Emacs etags
-                $ver = & ctags --version 2>$null | Select-Object -First 1
-                if ($ver -match "Universal Ctags") { $ver }
-            }
             "jq" { & jq --version 2>$null }
             "magick" { & magick --version 2>$null | Select-Object -First 1 }
             "cmake" {
@@ -199,6 +178,8 @@ function Test-Tool($tool) {
         }
     } elseif ($tool.Name -eq "emacs") {
         $exists = Test-Path -LiteralPath $selectedEmacs.Executable
+    } elseif ($tool.Name -eq 'dotnet-sdk-10') {
+        $exists = Test-DotfilesPrerequisite -Id 'Microsoft.DotNet.SDK.10'
     } elseif ($tool.Name -eq "plantuml") {
         $jar = "$env:LOCALAPPDATA\plantuml\plantuml.jar"
         $exists = Test-Path $jar
@@ -206,8 +187,6 @@ function Test-Tool($tool) {
         $exists = Find-Java
     } elseif ($tool.Name -eq "cmake") {
         $exists = Find-Cmake
-    } elseif ($tool.Name -eq "ctags") {
-        $exists = Find-UniversalCtags
     } elseif ($tool.Name -eq "roslyn-lsp") {
         $exists = Find-RoslynLsp
     } elseif ($tool.Name -eq "excalidraw-dir") {
@@ -266,7 +245,7 @@ function Install-MissingTools {
         if ($tool.Manual) {
             Write-Host "  Manual action required: " -NoNewline
             Write-Host $tool.Fix -ForegroundColor Yellow
-            Write-Host "  Review download consent and any required exact versions; doctor will not authorize downloads." -ForegroundColor DarkGray
+            Write-Host "  Review package sources and required permissions; doctor will not authorize downloads." -ForegroundColor DarkGray
             Write-Host ""
             continue
         }
@@ -467,9 +446,14 @@ Test-EmacsCapability "Emacs file notifications" `
 Test-EmacsCapability "Emacs SVG images" `
     '(unless (image-type-available-p (quote svg)) (kill-emacs 1))' `
     "Run scripts\build-emacs-windows.ps1 to rebuild Emacs"
-Test-EmacsCapability "Emacs native compilation" `
-    '(unless (native-comp-available-p) (kill-emacs 1))' `
-    "Run scripts\build-emacs-windows.ps1 to repair the native compiler runtime"
+$emacsRuntime = Get-DotfilesEmacsRuntime
+if ($emacsRuntime.NativeCompilation) {
+    Test-EmacsCapability "Emacs native compilation" `
+        '(unless (native-comp-available-p) (kill-emacs 1))' `
+        "Run scripts\build-emacs-windows.ps1 to repair the native compiler runtime"
+} else {
+    Write-Host '  INFO: Native Lisp compilation is not enabled for this ARM64 build.' -ForegroundColor DarkGray
+}
 Write-Host ""
 
 Write-Host "Performance" -ForegroundColor White

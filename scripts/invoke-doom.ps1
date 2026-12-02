@@ -16,14 +16,16 @@ $saved = @{}
 foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 try {
     $env:PATH = Get-DotfilesProcessPath
+    $runtimeRoot = $env:EMACS_NATIVE_COMP_ROOT
     if (-not $EmacsExecutable) {
         $selected = Get-DotfilesEmacsRuntime
         $EmacsExecutable = $selected.Executable
-        $env:EMACS_NATIVE_COMP_ROOT = $selected.CompilerRoot
+        $runtimeRoot = $selected.CompilerRoot
+        $env:EMACS_NATIVE_COMP_ROOT = if ($selected.NativeCompilation -ne $false) { $selected.CompilerRoot } else { $null }
     }
     $nativeRoot = $env:EMACS_NATIVE_COMP_ROOT
-    if ($nativeRoot) {
-        $env:PATH = "$(Join-Path $nativeRoot 'bin');$env:PATH"
+    if ($runtimeRoot) {
+        $env:PATH = "$(Join-Path $runtimeRoot 'bin');$env:PATH"
     }
     $env:EMACSDIR = $DoomDirectory
     $env:__DOOMSH = 'ps1'
@@ -58,7 +60,30 @@ try {
             throw "Doom $Command failed (exit $result)."
         }
     }
-    doom $Command @doomArguments
+    if ($Command -eq 'upgrade' -and -not $doomArguments.Count) {
+        # Prompt suppression must never discard uncommitted Doom source edits.
+        $changes = @(& git -C $DoomDirectory status --porcelain)
+        if ($LASTEXITCODE -ne 0) { throw 'Could not inspect Doom source changes.' }
+        if ($changes.Count) { throw 'Doom contains local source changes; refusing to discard them during upgrade.' }
+        $branch = & git -C $DoomDirectory symbolic-ref --quiet --short HEAD
+        $branchResult = $LASTEXITCODE
+        if ($branchResult -notin @(0, 1)) { throw 'Could not inspect the Doom branch.' }
+        $coreRevision = & git -C $DoomDirectory rev-parse HEAD
+        if ($LASTEXITCODE -ne 0) { throw 'Could not identify the installed Doom revision.' }
+        if ($branchResult -eq 1) {
+            Write-Host "Keeping detached Doom core at $coreRevision; updating packages..."
+        } else {
+            doom upgrade
+        }
+        $updatedRevision = & git -C $DoomDirectory rev-parse HEAD
+        if ($LASTEXITCODE -ne 0) { throw 'Could not identify the upgraded Doom revision.' }
+        if ($updatedRevision -ceq $coreRevision) {
+            # An unchanged core makes 'doom upgrade' exit before checking packages.
+            doom upgrade -p
+        }
+    } else {
+        doom $Command @doomArguments
+    }
 } finally {
     foreach ($name in $names) { Set-Item -LiteralPath "Env:$name" -Value $saved[$name] }
 }

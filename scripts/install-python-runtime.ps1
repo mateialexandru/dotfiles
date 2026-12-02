@@ -14,6 +14,7 @@ if ($Check -and $AllowDownloads) { throw '-Check cannot be combined with -AllowD
 . "$PSScriptRoot\emacs-paths.ps1"
 . "$PSScriptRoot\uv-security.ps1"
 . "$PSScriptRoot\python-windows.ps1"
+. "$PSScriptRoot\windows-architecture.ps1"
 $env:PATH = Get-DotfilesProcessPath
 $managerConfig = Join-Path $PSScriptRoot '..\config\python\windows-manager.json'
 
@@ -22,7 +23,11 @@ function Install-OfficialPackage {
     if (-not $AllowDownloads) {
         throw "$Id is missing. Rerun scripts\install-python-runtime.ps1 -AllowDownloads to authorize provisioning."
     }
-    & winget install --id $Id --exact --source $Source --no-upgrade `
+    # Store bundles select their own applicable architecture.
+    $architectureArguments = if ($Source -eq 'winget') {
+        @('--architecture', (Get-DotfilesWingetArchitecture -Id $Id))
+    } else { @() }
+    & winget install --id $Id --exact --source $Source --no-upgrade @architectureArguments `
         --accept-source-agreements --accept-package-agreements --disable-interactivity | Out-Host
     if ($LASTEXITCODE -notin @(0, -1978335189, -1978335135)) {
         throw "WinGet failed for $Id (exit $LASTEXITCODE). No alternate source was attempted."

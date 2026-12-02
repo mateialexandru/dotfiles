@@ -13,7 +13,8 @@ function Get-DotfilesEmacsRuntime {
     }
     $build = Get-Content -LiteralPath $receipt -Raw -ErrorAction Stop | ConvertFrom-Json
     if (-not $build.executable -or -not (Test-Path -LiteralPath $build.executable) -or
-        -not $build.compilerRoot -or -not (Test-Path -LiteralPath "$($build.compilerRoot)\bin\libgccjit-0.dll")) {
+        -not $build.compilerRoot -or -not (Test-Path -LiteralPath "$($build.compilerRoot)\bin") -or
+        ($build.nativeCompilation -ne $false -and -not (Test-Path -LiteralPath "$($build.compilerRoot)\bin\libgccjit-0.dll"))) {
         throw 'Accepted Emacs installation is incomplete. Run scripts\build-emacs-windows.ps1.'
     }
     $bin = Split-Path $build.executable
@@ -23,6 +24,7 @@ function Get-DotfilesEmacsRuntime {
         Client = Join-Path $bin 'emacsclient.exe'
         GuiClient = Join-Path $bin 'emacsclientw.exe'
         CompilerRoot = $build.compilerRoot
+        NativeCompilation = $build.nativeCompilation -ne $false
     }
 }
 
@@ -39,7 +41,7 @@ function Invoke-DotfilesEmacs {
     $daemon = -not $Client -and [bool]($Arguments -match '^--daemon(?:=[A-Za-z0-9._-]+)?$')
     try {
         $PSNativeCommandArgumentPassing = 'Standard'
-        $env:EMACS_NATIVE_COMP_ROOT = $runtime.CompilerRoot
+        $env:EMACS_NATIVE_COMP_ROOT = if ($runtime.NativeCompilation -ne $false) { $runtime.CompilerRoot } else { $null }
         $env:PATH = "$(Join-Path $runtime.CompilerRoot 'bin');$(Get-DotfilesProcessPath)"
         if ($Client -and -not $env:EMACS_SERVER_FILE) {
             $env:EMACS_SERVER_FILE = Join-Path $env:USERPROFILE '.config\emacs\server\server'
@@ -119,7 +121,10 @@ function Test-DotfilesDoomServer {
 }
 
 function Open-DotfilesDoom {
-    param([int]$StartupTimeoutSeconds = 120)
+    param([int]$StartupTimeoutSeconds = 120, [string[]]$Paths = @())
+    $files = @($Paths | ForEach-Object {
+        $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($_)
+    })
     $runtime = Get-DotfilesEmacsRuntime
     foreach ($clientPath in @($runtime.Client, $runtime.GuiClient)) {
         if (-not (Test-Path -LiteralPath $clientPath -PathType Leaf)) {
@@ -158,11 +163,57 @@ function Open-DotfilesDoom {
                 Start-Sleep -Milliseconds 250
             }
         }
-        Invoke-DotfilesEmacs -Client -Gui -Arguments @('--server-file', $serverFile, '-c', '-n')
+        Invoke-DotfilesEmacs -Client -Gui -Arguments (
+            @('--server-file', $serverFile, '--reuse-frame', '--no-wait', '--') + $files)
     } finally {
         if ($daemon) { $daemon.Dispose() }
         if ($locked) { $mutex.ReleaseMutex() }
         $mutex.Dispose()
+    }
+}
+
+function ConvertTo-DotfilesWindowsCommandLine {
+    param([string[]]$Arguments)
+    (@($Arguments | ForEach-Object {
+        $quoted = [regex]::Replace($_, '(\\*)"', '$1$1\"')
+        '"' + [regex]::Replace($quoted, '(\\+)$', '$1$1') + '"'
+    })) -join ' '
+}
+
+function Get-DotfilesDoomClientConfiguration {
+    $runtime = Get-DotfilesEmacsRuntime
+    foreach ($client in @($runtime.Client, $runtime.GuiClient)) {
+        if (-not (Test-Path -LiteralPath $client -PathType Leaf)) {
+            throw "The accepted Emacs client is missing: $client. Run scripts\build-emacs-windows.ps1."
+        }
+    }
+    $doom = Join-Path $env:USERPROFILE '.config\emacs'
+    if (-not (Test-Path -LiteralPath "$doom\early-init.el" -PathType Leaf)) {
+        throw "Doom is not set up at $doom. Run install.ps1 first."
+    }
+    $powershell = Join-Path $PSHOME 'pwsh.exe'
+    $launcher = Join-Path $PSScriptRoot 'emacs-windows.ps1'
+    $filesystem = New-Object -ComObject Scripting.FileSystemObject
+    $shortPowerShell = $filesystem.GetFile($powershell).ShortPath
+    $shortLauncher = $filesystem.GetFile($launcher).ShortPath
+    # Windows emacsclient cannot safely nest quoted paths in its alternate-editor command.
+    $nativeClient = $shortPowerShell -notmatch '\s' -and $shortLauncher -notmatch '\s'
+    if ($nativeClient) {
+        $target = $runtime.GuiClient
+        $fallback = "$shortPowerShell -NoLogo -NoProfile -WindowStyle Hidden -File $shortLauncher -DoomClient"
+        $arguments = @('--server-file', "$doom\server\server", '--alternate-editor', $fallback,
+            '--reuse-frame', '--no-wait', '--')
+    } else {
+        $target = $powershell
+        $arguments = @('-NoLogo', '-NoProfile', '-WindowStyle', 'Hidden', '-File', $launcher, '-DoomClient')
+    }
+    $icon = Join-Path (Split-Path (Split-Path $runtime.Executable)) 'share\icons\hicolor\scalable\apps\emacs.ico'
+    if (-not (Test-Path -LiteralPath $icon -PathType Leaf)) { $icon = $runtime.Executable }
+    [pscustomobject]@{
+        Target = $target
+        Arguments = $arguments
+        Icon = $icon
+        NativeClient = $nativeClient
     }
 }
 
@@ -187,7 +238,7 @@ function Get-DotfilesProcessPath {
 if ($MyInvocation.InvocationName -ne '.') {
     $ErrorActionPreference = 'Stop'
     if ($DoomClient) {
-        try { Open-DotfilesDoom }
+        try { Open-DotfilesDoom -Paths (@($EmacsArguments) + @($args)) }
         catch {
             Add-Type -AssemblyName System.Windows.Forms
             [void][System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Doom Emacs', 'OK', 'Error')

@@ -134,6 +134,12 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/mateialexandru/dotfiles/
 
 To install the editor/tooling baseline without LM Studio or the
 optional local model set, append `-- --skip-llm`.
+Missing Pyright is installed directly through npm; Ruff is installed through uv.
+Working versions from either manager are checked and reused. Use
+`--no-pyright-downloads` to require preprovisioned Pyright, or
+`--no-uv-downloads` to require both tools beforehand (retained for compatibility),
+or `--pyright-version VERSION` / `--ruff-version VERSION` to pin a missing tool.
+Gnuplot is included in the normal Homebrew baseline.
 
 Bootstraps prerequisites (Git, Curl, Unzip), clones the repo to `~/Source/dotfiles`, then installs Homebrew, Doom Emacs and its dependencies. Doom's official Ghostel module provides modern terminal emulation through `libghostty-vt`; macOS installation also provisions its pinned native module automatically. On macOS, the installer sets up `emacs-plus@31` as a daemon + `Emacs Client.app`. It also builds the `hack` worktree tool and the cross-platform `sys` operations CLI, appends a `Host *.ts.net` SSH ControlMaster block to `~/.ssh/config` so TRAMP and the Emacs remote-terminal workflow reconnect fast to tailnet hosts (see ADR-011), and links `config/git/ignore` to `~/.config/git/ignore`. On macOS it installs the optional local LLM layer unless `--skip-llm` is supplied.
 
@@ -149,11 +155,56 @@ cd C:\avd\dotfiles
 .\install.ps1
 ```
 
+A plain install provisions missing baseline tools, including Pyright, Ruff and
+Gnuplot, without extra consent/version arguments. Gnuplot can request UAC elevation.
+For preprovisioned environments, independently opt out with
+`-AllowPyrightDownloads:$false`, `-AllowRuffDownloads:$false`, or
+`-AllowGnuplotElevation:$false`; a missing tool then fails with remediation advice.
+`-PyrightVersion`, `-RuffVersion` and `-GnuplotVersion` override new-install versions,
+not working installations. These defaults are **not organizational approval**;
+existing source restrictions, Defender blocks and Windows Python runtime policy
+still apply. No fallback distribution or security bypass is attempted.
+Pyright uses npm with the configured registry and existing Node runtime;
+`-AllowUvDownloads` remains a compatibility alias for `-AllowPyrightDownloads`.
+
+`install.ps1` reconciles missing or changed configuration and tools, preserving
+unchanged generated files, links and shell registrations. Rust builds and Doom
+sync use source/toolchain/output fingerprints in
+`%LOCALAPPDATA%\dotfiles\install-state`; successful, unchanged runs are no-ops.
+It does **not** check upstream Doom releases. Private layer hooks must likewise
+be idempotent; download and elevation gates still apply.
+
+Run **`sys doom upgrade`** explicitly for Doom and package updates. On Windows it
+checks packages even when core is current, preserves package pins and detached
+core revisions, and rejects dirty core source. Updates can take several minutes
+and regenerate Doom's profile; unchanged installation does not.
+
 Run `sys check` afterwards to verify the environment.
 
 Windows prerequisite installs preserve existing WinGet packages (`--no-upgrade`)
-and existing npm tools. Missing packages can still require machine-wide elevation;
+and existing npm tools. A missing native SDK is reinstalled even if an incomplete
+SDK bundle is still registered; working SDKs are left alone.
+Missing packages can still require machine-wide elevation;
 WinGet catalog membership is not a substitute for organizational approval.
+The same script detects the **OS architecture**, including from emulated PowerShell:
+
+| Component | x64 Windows | ARM64 Windows |
+| --- | --- | --- |
+| WinGet tools | x64 | ARM64, except the explicit fallbacks below |
+| Roslyn | `win-x64` | `win-arm64` |
+| Emacs | UCRT64 GCC, native Lisp compilation/AOT | CLANGARM64 Clang, byte-compiled Lisp |
+
+Fonts are architecture-neutral. Pandoc, ShellCheck, Graphviz, shfmt and
+Gnuplot explicitly report their x64 fallback on ARM64; other unavailable native
+installers fail. MSYS2's Bash/Unix runtime remains x64 on both systems (ADR-024).
+Working installations are reused, **not automatically migrated or upgraded**.
+Before removing an x64 package, verify and download its native replacement for
+the installed version. Preserve shared runtimes and check for shadowing PATH entries.
+An existing wrong-architecture Roslyn server requires
+`.\scripts\install-roslyn-lsp.ps1 -Reinstall`.
+The baseline installs neither Neovim nor mandatory Ctags; navigation uses LSP,
+with existing TAGS files and the optional Ctags configuration still supported.
+
 Windows Python provisioning is owned by `scripts\install-python-runtime.ps1`.
 It reuses stable, native 64-bit CPython 3.12+ with a valid Python Software
 Foundation publisher signature. When missing, the full installer provisions the
@@ -196,53 +247,53 @@ and Doom setup runs synchronously with checked exit codes without appending to
 the public Emacs configuration. Bash language server is not required on Windows.
 Managed Windows commands always use the dotfiles-built Emacs, not a system
 installation. The existing installer builds or reuses it; source/bootstrap pins
-and native-comp/AOT options live in `scripts\build-emacs-windows.ps1`.
+and architecture-specific feature options live in `scripts\build-emacs-windows.ps1`.
 
 ```powershell
 .\scripts\build-emacs-windows.ps1       # build or reuse; optional -Jobs 4 / -Rebuild
-.\scripts\setup-doom.ps1                # normal Doom install/sync and launch integration
+.\scripts\setup-doom.ps1                # change-tracked Doom install/sync and launch integration
 .\scripts\test-build-emacs-windows.ps1 -Doom  # separate Doom/Ghostel/GUI smoke check
 ```
 
-The pinned, unpatched upstream build and its isolated MSYS2 compiler live under
-ignored `.build\emacs\`, alongside logs and `accepted.json`. Bootstrap downloads
-are hash-verified; pacman signatures remain enabled. Initial toolchain setup
-performs a full update; later updates require `-UpdateTools` and a cleanly stopped
-source Emacs. Changed source/options/toolchain or build-recipe version trigger a
-new candidate; orchestration-only changes do not. Changed native tests revalidate
-the accepted binary without rebuilding it. Failed checks preserve acceptance.
-Building does not install or synchronize Doom.
+Builds, logs and `accepted.json` live under ignored `.build\emacs\`. Changed build
+inputs produce a new candidate; changed tests only revalidate. Failed checks keep
+the accepted editor, and completed candidates can retry validation without
+recompiling. ARM64 portability inputs and bootstrap downloads are hash-pinned;
+the shared checkout stays clean and pacman signatures remain enabled. Later
+toolchain updates require `-UpdateTools` with Emacs stopped. Build reports record
+architecture, source inputs and native-compilation policy; see ADR-024 for the
+build/cache contract. Building does not install or synchronize Doom.
 
-The matching compiler remains necessary for native compilation. The launcher
-sets its environment per invocation, never globally. It uses the last accepted
-build even after build inputs change. Doom's environment snapshot excludes PATH
+The matching toolchain supplies runtime DLLs; x64 also needs its native compiler.
+The launcher sets its environment per invocation, never globally. It uses the last
+accepted build even after build inputs change. Doom's environment snapshot excludes PATH
 and compiler selection. For a daemon restart, save and quit normally, then:
 
 ```powershell
 .\scripts\emacs-windows.ps1 -DoomClient
 ```
 
-Shell helpers accept ordinary flags (`emacs --daemon`, `emacsclient -c -n`);
+Plain `emacs` and `emacs <files-or-folders>` reuse the Doom daemon and its frame.
+Explicit Emacs flags retain direct invocation (`emacs --daemon`, `emacs -Q`),
+and the low-level clients still accept ordinary flags (`emacsclient -c -n`);
 the script takes `-EmacsArguments` to avoid PowerShell parameter binding.
 Use `-Gui -EmacsArguments @('-Q')` for a clean diagnostic window.
 Offline build/launcher regressions: `.\scripts\test-build-emacs-windows.ps1`.
 
-Windows setup also creates or repairs a current-user **Doom Emacs** Start menu
-shortcut. It opens a client window on the existing Doom server, including one in
-an already-running GUI Emacs. If no server is reachable, it starts the accepted
-Emacs build as a Doom daemon, waits for its server, then opens the client window.
-Closing a daemon's last client window leaves the daemon running; reusing a
-standalone GUI does not convert it into a daemon. Concurrent shortcut launches
-are serialized to avoid duplicate daemons. Startup failures are shown in a dialog.
-Server queries allow the full two-minute readiness timeout, including when a
-daemon is already listening but Doom has not yet finished startup. A busy server
-does not trigger a second daemon.
-Nothing is started at sign-in or during installation, and no Desktop shortcut is
-created. The managed launcher follows later accepted builds and supplies Doom's
-server-file location to shell clients without changing persistent environment
-variables; explicit client server arguments and `EMACS_SERVER_FILE` still win.
-To create or repair the Start menu entry without rerunning installation
-(no administrator privileges needed):
+Setup registers current-user **Doom Emacs** Start menu and **Send to** shortcuts,
+**Open with** entries, and file/folder/background context actions with the Emacs
+icon. File defaults are unchanged. The native client reuses a frame, starting the
+accepted daemon through a singleton-locked PowerShell fallback only when needed.
+Setup reports a managed-launcher fallback where Windows short paths are unavailable
+(ADR-024). Closing the last client leaves the daemon running; a standalone GUI
+server can also be reused without becoming a daemon. Busy/starting servers get a
+two-minute readiness timeout rather than a second daemon; startup errors show a dialog.
+
+Nothing starts during install or at sign-in, and no Desktop shortcut is created.
+Accepting a later build refreshes managed entries. Explicit client server arguments
+and `EMACS_SERVER_FILE` take precedence. Explorer actions live in the classic menu
+(Windows 11: **Show more options** or Shift+F10); Send to is not Windows Share.
+Repair these entries without rerunning installation or requiring administrator rights:
 
 ```powershell
 .\scripts\install-emacs-shortcut.ps1
@@ -275,6 +326,17 @@ that preference. Ghostel's native module uses the shared Doom data directory,
 not a private-layer cache override.
 
 Doctor treats missing Defender exclusions as an advisory, not a broken install.
+Missing or hidden exclusions do not establish that Defender is causing a delay.
+First distinguish client startup from first-use major-mode/LSP and project hooks.
+An authorized elevated Defender performance recording can attribute scanning
+cost without disabling protection:
+
+```powershell
+New-MpPerformanceRecording -RecordTo "$env:TEMP\emacs-defender.etl" -Seconds 30
+# Reproduce the slow file opens during the recording, then inspect:
+Get-MpPerformanceReport -Path "$env:TEMP\emacs-defender.etl" -TopFiles 10 -TopProcesses 5
+```
+
 The advisory prints a copy-pasteable command using the current checkout's path.
 Open **PowerShell 7 as Administrator**, inspect existing entries with
 `(Get-MpPreference -ErrorAction Stop).ExclusionPath`, and, only with organizational
@@ -301,21 +363,22 @@ Some checks target optional or Unix-oriented tools; `scripts\doctor.ps1` verifie
 the Windows toolchain. `config/doom/cli.el` only keeps runtime-specific
 environment values out of Doom's snapshot.
 
-Gnuplot plotting is opt-in, because its WinGet installer declares machine scope.
-After reviewing an exact version and approving elevation, install just that tool:
+Gnuplot is included by default. Its WinGet installer declares machine scope and
+can request elevation. To install just that tool, using the catalog default:
 
 ```powershell
-.\scripts\install-gnuplot.ps1 -Version '6.0 patchlevel 4' -AllowElevation
+.\scripts\install-gnuplot.ps1 -AllowElevation
 ```
 
 The helper preserves an existing working Gnuplot, repairs its standard Windows
-installation's PATH entry if needed, and stops on cancellation. To include it in
-a full install, pass `-GnuplotVersion '6.0 patchlevel 4' -AllowGnuplotElevation`
-to `install.ps1`. These flags express local consent, not an IT-policy exemption.
+installation's PATH entry if needed, and stops on cancellation. An optional
+`-Version '6.0 patchlevel 4'` selects that exact catalog version. Permission flags express
+local consent, not an IT-policy exemption.
 
 Working Pyright and Ruff installations are reused regardless of package manager.
 `scripts/install-python-tools.ps1` checks their versions without forcing uv
-ownership. Missing tools require explicit download consent. Both `uv` and
+ownership. Full installation enables their existing download routes by default;
+standalone helpers still require the appropriate download flag. Both `uv` and
 `uvx` must meet the reviewed security baseline, currently 0.13.4. Provisioning
 can retire stale `~\.local\bin` copies only when a patched WinGet pair already
 exists, preserving each old executable under
@@ -324,14 +387,14 @@ never moved automatically. Doctor reports unsafe selected versions as failures.
 
 On Windows, new Ruff installations delegate to `astral-sh.ruff` in WinGet,
 including WinGet's architecture selection and artifact verification. The
-pinned catalog version is 0.17.2; already-working versions, including an
-existing standalone 0.17.3 installation, are preserved without downgrading.
+pinned catalog version is 0.17.6; already-working installations are preserved
+without forced reinstalls or downgrades.
 Approve the distribution under your organizational policy first:
 
 ```powershell
 .\scripts\install-ruff-windows.ps1 -AllowDownloads
-# Or include the Windows Ruff route in the full installation:
-.\install.ps1 -AllowRuffDownloads -RuffVersion '0.17.2'
+# Optional version override for a missing tool in the full installation:
+.\install.ps1 -RuffVersion '0.17.6'
 ```
 
 The helper reuses existing working Ruff versions, repairs PATH without duplicate
@@ -345,14 +408,22 @@ module loading. Pi's web-search extension is pinned in the shared settings.
 Flymake and TRAMP use upstream code without local security backports; the pinned
 Windows source build verifies the reviewed fixes are present upstream.
 
-For missing Pyright, the Python helper retains its separate approved uv opt-in:
-`-AllowUvDownloads -PyrightVersion <exact-version>`. That flag does not authorize
-Ruff downloads. Never retry a Defender-blocked source or switch sources to evade
-policy; use a separately approved distribution or seek organizational guidance.
-uv continues to manage project environments independently of global Ruff.
+Missing Pyright uses npm's default release selection on every platform;
+`-PyrightVersion <exact-version>` (Windows) or `--pyright-version VERSION` (Unix)
+overrides it when needed. Existing working Pyright installations, including uv
+installations, are preserved. Ruff retains its reviewed Windows catalog pin above.
+Never retry a Defender-blocked source or switch sources to evade policy;
+use a separately approved distribution or seek organizational guidance.
+uv continues to manage project environments independently of npm-managed Pyright.
+
+Windows setup installs the native .NET 10 LTS SDK for current tooling, including
+CSharpier. Existing SDKs and runtimes remain installed for projects that need
+them; existing global CSharpier installations are preserved.
 
 Offline installer-policy checks:
 `pwsh -NoProfile -File scripts\test-install-tool-policy.ps1`.
+Offline repeat-run checks (including 1,000 unchanged operations):
+`pwsh -NoProfile -File scripts\test-install-state.ps1`.
 Offline font-archive checks:
 `pwsh -NoProfile -File scripts\test-install-fonts-windows.ps1`.
 Offline Ruff package-manager delegation checks:
@@ -528,12 +599,15 @@ sys status <provider>
 sys check <provider>
 sys doom sync
 sys doom doctor
+sys doom upgrade
 ```
 
 `install` converges the machine on this checkout, `update` upgrades the package and
 tool ecosystems already under management, and `check` validates the complete setup.
 Doom's narrower operations live under `sys doom`. `sys update` deliberately does not
 pull this repository; choosing and integrating Git changes remains explicit.
+`sys doom upgrade` updates only Doom and its packages, without upgrading system
+tools or replacing the selected custom Emacs build.
 
 Private overlays can register read-only status/check providers without adding
 private code to this repository. Link a directory under

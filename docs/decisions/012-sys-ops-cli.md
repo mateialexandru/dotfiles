@@ -36,6 +36,23 @@ platform's Doom launcher; install, update, and check dispatch to platform script
 Deliberately platform-specific features report a clear unsupported error rather
 than pretending that launchd or Homebrew services exist on Windows.
 
+Windows reconciliation uses `install.ps1` as the single public entry point.
+Unchanged runs do not reinstall Rust binaries, rewrite repository-managed
+generated configuration, recreate correct links, or rewrite shell registrations.
+Doom sync is change-tracked against local configuration, the selected core/build,
+and generated outputs. Unchanged installs neither check upstream Doom releases nor
+regenerate profiles. Upgrades are explicit through `sys doom upgrade` (also part of
+the broader `sys update` operation). The Windows wrapper preserves explicit package
+pins and detached core revisions, refuses uncommitted Doom source changes, and
+checks packages even when the core is already current. No blanket unpin or forced
+rebuild is requested. Networked upgrade failures propagate.
+Expensive Rust and Doom source-derived operations keep content fingerprints under
+`%LOCALAPPDATA%\dotfiles\install-state`; both inputs and generated outputs are
+checked, so missing or edited outputs invalidate a previous successful result.
+Failed operations never receive a completion receipt. These receipts are not
+package approval or a substitute for health checks. Private layer hooks must
+follow the same idempotency contract.
+
 Windows managed scripts require PowerShell 7.3+ (`pwsh`), including bootstrap.
 See ADR-024 for the single source-built Emacs and matching client workflow.
 
@@ -48,7 +65,7 @@ global PATH nor provisions compiler packages. The same wrapper is used by setup.
 The top-level vocabulary describes whole-system intent:
 
 - `install` converges the machine on the checkout: install missing dependencies and
-  repair configuration;
+  repair configuration without checking upstream Doom upgrades;
 - `update` upgrades package-manager packages, globally managed tools, Doom packages,
   and the compiled `hack` helper, then checks the result;
 - `check` validates the complete environment without changing it.
@@ -68,7 +85,7 @@ locations; `SYS_PROVIDER_TIMEOUT_SECONDS` permits 1-300 seconds. Only trusted
 scripts should be registered; providers must bound I/O and not launch background
 processes. This preserves the dependency-free CLI and platform script boundary.
 
-Doom-only operations are namespaced as `doom sync` and `doom doctor`; `restart`,
+Doom-only operations are namespaced as `doom sync`, `doom doctor`, and `doom upgrade`; `restart`,
 `vanilla`, and `llm` remain focused operational commands. `update` deliberately does not
 pull the dotfiles repository: selecting and integrating source changes remains an
 explicit Git operation.

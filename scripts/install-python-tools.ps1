@@ -1,14 +1,13 @@
 # Reuse working global tools regardless of their package manager.
 param(
-    [switch]$AllowUvDownloads,
+    [Alias('AllowUvDownloads')]
+    [switch]$AllowPyrightDownloads,
     [switch]$AllowRuffDownloads,
     [string]$PyrightVersion,
     [string]$RuffVersion
 )
 
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot\uv-security.ps1"
-Assert-UvSecurity
 
 foreach ($tool in @('pyright', 'ruff')) {
     $command = Get-Command $tool -ErrorAction SilentlyContinue
@@ -29,12 +28,14 @@ foreach ($tool in @('pyright', 'ruff')) {
     }
 
     $version = $PyrightVersion
-    if (-not $AllowUvDownloads -or $version -notmatch '^\d+\.\d+\.\d+$') {
-        throw "$tool is missing. Provision it through an approved source, or explicitly authorize uv downloads with -AllowUvDownloads and an exact -${tool}Version. Do not override an organizational block."
+    if (-not $AllowPyrightDownloads) {
+        throw "$tool is missing and npm downloads are disabled. Provision it beforehand or use -AllowPyrightDownloads if permitted. Do not override an organizational block."
     }
-    & uv tool install "$tool==$version"
+    if ($version -and $version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid ${tool}Version: $version. Expected major.minor.patch." }
+    $package = if ($version) { "$tool@$version" } else { $tool }
+    & npm install --global $package
     if ($LASTEXITCODE -ne 0) {
-        throw "uv installation of $tool failed or was blocked. No retry or alternate source will be attempted."
+        throw "npm installation of $tool failed or was blocked. No retry or alternate source will be attempted."
     }
     & $tool --version
     if ($LASTEXITCODE -ne 0) { throw "$tool failed verification after installation." }

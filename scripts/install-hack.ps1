@@ -2,17 +2,13 @@
 
 $dotfilesDir = Split-Path -Parent $PSScriptRoot
 $toolDir = Join-Path (Join-Path $dotfilesDir "tools") "hack"
-
-if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-    Write-Error "cargo is required to build hack"
-    exit 1
+. "$PSScriptRoot\install-state.ps1"
+[void](Install-DotfilesRustTool -Name hack -ToolDirectory $toolDir)
+$userHome = if ($env:HOME) { $env:HOME } else { $env:USERPROFILE }
+if (-not (Test-Path -LiteralPath (Join-Path $userHome '.cache\hack\repos'))) {
+    hack repos --refresh | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the Hack repository index.' }
 }
-
-cargo install --locked --force --path $toolDir
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-Write-Host "Installed hack." -ForegroundColor Green
-hack repos --refresh | Out-Null
 
 # v3 was dot-sourced into the PowerShell profile. Remove that now-dead source line.
 $profileCandidates = @(

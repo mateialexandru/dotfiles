@@ -1,10 +1,11 @@
 param(
     [switch]$AllowDownloads,
-    [string]$Version = '0.17.2'
+    [string]$Version = '0.17.6'
 )
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\emacs-windows.ps1"
+. "$PSScriptRoot\windows-architecture.ps1"
 
 function Add-EditorToolPath($Directory) {
     if (-not (Test-Path -LiteralPath $Directory -PathType Container)) {
@@ -40,7 +41,8 @@ function Install-Ruff([switch]$AllowDownloads, [string]$Version) {
         throw 'Ruff is missing. Authorize its WinGet package with -AllowDownloads and an exact version. No download fallback is used.'
     }
 
-    & winget install --id astral-sh.ruff --version $Version -e --source winget --no-upgrade `
+    $architecture = Get-DotfilesWingetArchitecture -Id 'astral-sh.ruff'
+    & winget install --id astral-sh.ruff --version $Version -e --source winget --architecture $architecture --no-upgrade `
         --accept-source-agreements --accept-package-agreements
     if ($LASTEXITCODE -notin @(0, -1978335189, -1978335135)) {
         throw "WinGet Ruff installation failed or was cancelled (exit $LASTEXITCODE)."

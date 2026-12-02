@@ -2,31 +2,35 @@
 # Dotfiles Install Script (Windows)
 # Run after cloning: .\install.ps1
 
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidDefaultValueSwitchParameter', '',
+    Justification = 'Install provisions missing tools by default; explicit $false opts out.')]
+[CmdletBinding()]
 param(
     [string]$GnuplotVersion,
-    [switch]$AllowGnuplotElevation,
-    [switch]$AllowRuffDownloads,
+    [switch]$AllowGnuplotElevation = $true,
+    [Alias('AllowUvDownloads')]
+    [switch]$AllowPyrightDownloads = $true,
+    [string]$PyrightVersion,
+    [switch]$AllowRuffDownloads = $true,
     [string]$RuffVersion
 )
 
 $ErrorActionPreference = 'Stop'
-if ($GnuplotVersion -and -not $AllowGnuplotElevation) {
-    throw 'An explicit Gnuplot install requires -AllowGnuplotElevation; its package uses machine scope.'
-}
-
 $dotfilesDir = $PSScriptRoot
 $scriptsDir = Join-Path $dotfilesDir "scripts"
 
 Write-Host "Installing dotfiles from: $dotfilesDir" -ForegroundColor Cyan
+Write-Host 'Missing tools may be downloaded; machine-wide installers may request elevation. Working tools are preserved.'
 
 # 1. PowerShell profile isolation (move out of OneDrive)
 Write-Host "`n--- PowerShell profile setup ---" -ForegroundColor Cyan
 & (Join-Path $scriptsDir "setup-profile.ps1")
 
-# 2. Development prerequisites (ctags, node, dotnet, cmake, roslyn, etc.)
+# 2. Development prerequisites
 Write-Host "`n--- Development prerequisites ---" -ForegroundColor Cyan
 & (Join-Path $scriptsDir "install-prerequisites.ps1") `
     -GnuplotVersion $GnuplotVersion -AllowGnuplotElevation:$AllowGnuplotElevation `
+    -AllowPyrightDownloads:$AllowPyrightDownloads -PyrightVersion $PyrightVersion `
     -AllowRuffDownloads:$AllowRuffDownloads `
     -RuffVersion $RuffVersion
 
@@ -60,10 +64,14 @@ Write-Host "`n--- Shared editor and agent skills ---" -ForegroundColor Cyan
 
 # 9. Git performance settings (Windows-specific)
 Write-Host "`n--- Git performance ---" -ForegroundColor Cyan
-git config --global core.preloadindex true
-git config --global core.fscache true
-git config --global core.untrackedCache true
-git config --global feature.manyFiles true
+foreach ($key in @('core.preloadindex', 'core.fscache', 'core.untrackedCache', 'feature.manyFiles')) {
+    $current = & git config --global --get $key
+    if ($LASTEXITCODE -notin @(0, 1)) { throw "Could not inspect Git setting $key." }
+    if ($current -cne 'true') {
+        git config --global $key true
+        if ($LASTEXITCODE -ne 0) { throw "Could not configure Git setting $key." }
+    }
+}
 Write-Host "Git performance settings applied." -ForegroundColor Green
 
 Write-Host "`nDotfiles installation complete!" -ForegroundColor Green

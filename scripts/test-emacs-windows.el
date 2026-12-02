@@ -2,8 +2,11 @@
 
 (require 'ert)
 (require 'cl-lib)
-(require 'comp)
-(require 'comp-run)
+(defvar dotfiles/windows-expected-architecture nil)
+(defvar dotfiles/windows-require-native-compilation t)
+(when dotfiles/windows-require-native-compilation
+  (require 'comp)
+  (require 'comp-run))
 (require 'dom)
 (require 'gnutls)
 (require 'nsm)
@@ -27,7 +30,12 @@
 
 (ert-deftest dotfiles/windows-required-features ()
   (should (eq system-type 'windows-nt))
-  (should (native-comp-available-p))
+  (when dotfiles/windows-expected-architecture
+    (should (string-prefix-p (if (equal dotfiles/windows-expected-architecture "arm64")
+                                "aarch64-" "x86_64-")
+                            system-configuration)))
+  (when dotfiles/windows-require-native-compilation
+    (should (native-comp-available-p)))
   (should (fboundp 'module-load))
   (should (treesit-available-p))
   (should (gnutls-available-p))
@@ -69,6 +77,7 @@
       (delete-directory user-emacs-directory t))))
 
 (ert-deftest dotfiles/windows-installed-aot ()
+  (skip-unless dotfiles/windows-require-native-compilation)
   (let* ((installation (expand-file-name ".." invocation-directory))
          (native-dir (expand-file-name "lib/emacs" installation))
          (native-comp-jit-compilation nil))
@@ -78,6 +87,7 @@
     (should (equal (rot13-string "uryyb") "hello"))))
 
 (ert-deftest dotfiles/windows-native-compile-load-call ()
+  (skip-unless dotfiles/windows-require-native-compilation)
   (let* ((dir (make-temp-file
                (expand-file-name "native-smoke-" (or (getenv "DOTFILES_EMACS_BUILD")
                                                     temporary-file-directory)) t))
@@ -99,6 +109,7 @@
       (delete-file file))))
 
 (ert-deftest dotfiles/windows-async-native-fresh-process ()
+  (skip-unless dotfiles/windows-require-native-compilation)
   (let* ((dir (make-temp-file "dotfiles-native-async-" t))
          (file (expand-file-name "async-fixture.el" dir))
          (native-comp-eln-load-path (cons dir native-comp-eln-load-path))

@@ -46,7 +46,7 @@ if ($dotnet) {
     Write-Ok "dotnet" $dotnetVersion
 } else {
     Write-Fail "dotnet not found"
-    Write-Hint "Install: winget install Microsoft.DotNet.SDK.8"
+    Write-Hint "Install: winget install Microsoft.DotNet.SDK.10"
     Write-Host ""
     Write-Host "Summary: $($script:passed)/$($script:passed + $script:failed) checks passed"
     Write-Host ""

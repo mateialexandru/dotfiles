@@ -15,6 +15,58 @@ $definition = $ast.Find({
     $node.Name -eq 'Install-FontArchive'
 }, $true)
 . ([scriptblock]::Create($definition.Extent.Text))
+$releaseDefinition = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -eq 'Get-IosevkaAssetUrl'
+}, $true)
+. ([scriptblock]::Create($releaseDefinition.Extent.Text))
+
+& {
+    $previousExit = $global:LASTEXITCODE
+    try {
+        function Get-Command($Name, $CommandType, $ErrorAction) {
+            if ($Name -ne 'gh') { throw "Unexpected command lookup: $Name" }
+            if ($mode -ne 'public-api') { [pscustomobject]@{ Source = 'Test-GitHubApi' } }
+        }
+        function Test-GitHubApi {
+            if (($args -join ' ') -eq 'auth status --hostname github.com') {
+                $global:LASTEXITCODE = if ($mode -eq 'unauthenticated-gh') { 1 } else { 0 }
+                return
+            }
+            if (($args -join ' ') -ne 'api --hostname github.com repos/be5invis/Iosevka/releases/latest') {
+                throw "Unexpected GitHub request: $args"
+            }
+            $global:LASTEXITCODE = if ($mode -eq 'failed-gh') { 1 } else { 0 }
+            $release | ConvertTo-Json -Depth 4
+        }
+        function Invoke-RestMethod($Uri, [switch]$UseBasicParsing) {
+            if ($mode -notin @('public-api', 'unauthenticated-gh')) {
+                throw 'Failed GitHub CLI requests must not fall back silently.'
+            }
+            if ($Uri -ne 'https://api.github.com/repos/be5invis/Iosevka/releases/latest') {
+                throw "Unexpected public API request: $Uri"
+            }
+            $release
+        }
+        $url = 'https://example.invalid/PkgTTF-IosevkaAile-1.0.zip'
+        $release = @{ assets = @(@{ name = 'PkgTTF-IosevkaAile-1.0.zip'; browser_download_url = $url }) }
+        foreach ($mode in @('github-cli', 'public-api', 'unauthenticated-gh')) {
+            if ((Get-IosevkaAssetUrl -Variant Aile) -ne $url) {
+                throw "Incorrect Iosevka asset selection through $mode."
+            }
+            Write-Host "PASS: Iosevka release lookup through $mode"
+        }
+        $mode = 'failed-gh'
+        $failed = $false
+        try { Get-IosevkaAssetUrl -Variant Aile } catch {
+            if ($_.ToString() -notmatch 'Could not resolve the Iosevka release through GitHub CLI') { throw }
+            $failed = $true
+        }
+        if (-not $failed) { throw 'Failed GitHub CLI requests must stop font installation.' }
+        Write-Host 'PASS: GitHub CLI failure propagates without an anonymous retry'
+    } finally { $global:LASTEXITCODE = $previousExit }
+}
 
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ("dotfiles-font-test-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temporary | Out-Null

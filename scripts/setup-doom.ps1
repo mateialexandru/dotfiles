@@ -8,6 +8,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\emacs-paths.ps1"
+$installStateHelper = Join-Path $PSScriptRoot 'install-state.ps1'
+. $installStateHelper
 
 # Windows Defender Exclusions for Emacs Performance
 # Emacs compiles many .elc files which triggers constant AV scanning
@@ -65,12 +67,8 @@ if ([System.Environment]::GetEnvironmentVariable("HOME", "User") -ne $homePath) 
 
 Write-Host "`nChecking and synchronizing Doom Emacs..."
 $doomSetupInvoker = Join-Path $PSScriptRoot 'invoke-doom.ps1'
-$emacsWindowsLauncher = Join-Path $PSScriptRoot 'emacs-windows.ps1'
 $emacsShortcutInstaller = Join-Path $PSScriptRoot 'install-emacs-shortcut.ps1'
 
-# Run in the caller so output and failures reach the top-level installer.
-$scriptBlock = @'
-$ErrorActionPreference = 'Stop'
 $env:HOME = $env:USERPROFILE
 $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' +
     [Environment]::GetEnvironmentVariable('PATH', 'User')
@@ -108,19 +106,58 @@ if ($emacsExe) {
     throw 'emacs.exe not found; cannot synchronize Doom.'
 }
 
-function Invoke-DoomSetupCommand([string]$Command) {
-    & $doomSetupInvoker -Command $Command -DoomDirectory $doomDir -Force
+function Invoke-DoomSetupCommand([string]$Command, [string[]]$Arguments = @()) {
+    & $doomSetupInvoker -Command $Command -DoomDirectory $doomDir -EmacsExecutable '' -Force @Arguments
 }
 
-# Install Doom if needed, then synchronize the declared configuration. Upgrades
-# remain an explicit operation so a rebuild does not unexpectedly move versions.
+# Installation reconciles local inputs; upstream upgrades are explicit.
 $doomLocal = Join-Path $env:HOME '.config\emacs\.local'
 if (-not (Test-Path $doomLocal)) {
     Write-Host 'Running doom install...' -ForegroundColor Cyan
     Invoke-DoomSetupCommand 'install'
 }
-Write-Host 'Syncing Doom config...' -ForegroundColor Cyan
-Invoke-DoomSetupCommand 'sync'
+$syncInputs = @('init.el', 'packages.el', 'cli.el') | ForEach-Object {
+    Join-Path (Join-Path $env:HOME '.config\doom') $_
+}
+$autoloadDirectory = Join-Path $env:HOME '.config\doom\autoload'
+if (Test-Path -LiteralPath $autoloadDirectory) {
+    $syncInputs += Get-ChildItem -LiteralPath $autoloadDirectory -Recurse -File | Select-Object -ExpandProperty FullName
+}
+$syncInputs += $doomSetupInvoker
+$syncInputs += $installStateHelper
+$layers = Join-Path $env:HOME '.config\dotfiles\layers.d'
+if (Test-Path -LiteralPath $layers) {
+    $syncInputs += Get-ChildItem -LiteralPath $layers -Directory | ForEach-Object {
+        foreach ($name in @('init.el', 'packages.el')) {
+            Join-Path $_.FullName "doom\$name"
+        }
+    }
+}
+$coreRevision = & git -C $doomDir rev-parse HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Could not identify the installed Doom revision.' }
+[void](Invoke-DotfilesTrackedInstall -Name doom-sync -InputFiles $syncInputs `
+    -InputValues @($coreRevision, $emacsExe) -OutputPaths {
+        $profileEtc = Join-Path $doomLocal 'etc\@'
+        Join-Path $profileEtc 'init.d\05-doom.init.el'
+        foreach ($directory in @($profileEtc, (Join-Path $profileEtc 'init.d'))) {
+            if (Test-Path -LiteralPath $directory) {
+                Get-ChildItem -LiteralPath $directory -File -Filter '*.el' | Select-Object -ExpandProperty FullName
+            }
+        }
+        $straight = Join-Path $doomLocal 'straight'
+        $repositories = Join-Path $straight 'repos'
+        $repositories
+        if (Test-Path -LiteralPath $repositories) {
+            Get-ChildItem -LiteralPath $repositories -Directory | ForEach-Object {
+                $head = Join-Path $_.FullName '.git\HEAD'
+                if (Test-Path -LiteralPath $head -PathType Leaf) { $head }
+            }
+        }
+        if (Test-Path -LiteralPath $straight) {
+            Get-ChildItem -LiteralPath $straight -Directory -Filter 'build-*' | Select-Object -ExpandProperty FullName
+            Get-ChildItem -LiteralPath $straight -File -Filter 'build-*-cache.el' | Select-Object -ExpandProperty FullName
+        }
+    } -Action { Invoke-DoomSetupCommand 'sync' })
 
 # Doom's PlantUML module checks its profile data directory, while the shared
 # prerequisite installer keeps the downloaded jar under LOCALAPPDATA.
@@ -128,8 +165,11 @@ $plantumlSource = Join-Path $env:LOCALAPPDATA 'plantuml\plantuml.jar'
 $plantumlTarget = Join-Path $doomLocal 'etc\plantuml.jar'
 if (Test-Path $plantumlSource) {
     New-Item -ItemType Directory -Path (Split-Path $plantumlTarget) -Force | Out-Null
-    Copy-Item $plantumlSource $plantumlTarget -Force
-    Write-Host "Installed Doom PlantUML jar: $plantumlTarget" -ForegroundColor Green
+    if (-not (Test-Path -LiteralPath $plantumlTarget) -or
+        (Get-FileHash -LiteralPath $plantumlSource).Hash -ne (Get-FileHash -LiteralPath $plantumlTarget).Hash) {
+        Copy-Item $plantumlSource $plantumlTarget -Force
+        Write-Host "Installed Doom PlantUML jar: $plantumlTarget" -ForegroundColor Green
+    }
 }
 
 # Install CSharpier (C# formatter for apheleia)
@@ -146,44 +186,5 @@ if ($csharpierInstalled) {
 # Platform settings live in the repository's config-windows.el. Never append
 # machine setup to the symlinked public config, which would dirty the checkout.
 
-# Add Windows Explorer context menu entries using PowerShell registry commands
-Write-Host 'Setting up Windows Explorer context menu...' -ForegroundColor Cyan
-$emacsClient = $selectedEmacs.GuiClient
-if (-not (Test-Path -LiteralPath $emacsClient)) {
-    throw 'The built Emacs GUI client is missing. Run scripts\build-emacs-windows.ps1.'
-}
-Write-Host "  Using: $emacsClient" -ForegroundColor Gray
-
-# Helper to create registry key and set values
-function Set-ContextMenu($keyPath, $label, $command) {
-    $fullPath = "HKCU:\$keyPath"
-    $cmdPath = "$fullPath\command"
-
-    # Create keys if needed (use -LiteralPath for paths with *)
-    if (-not (Test-Path -LiteralPath $fullPath)) { New-Item -Path $fullPath -Force | Out-Null }
-    if (-not (Test-Path -LiteralPath $cmdPath)) { New-Item -Path $cmdPath -Force | Out-Null }
-
-    # Set values
-    Set-ItemProperty -LiteralPath $fullPath -Name '(Default)' -Value $label
-    Set-ItemProperty -LiteralPath $fullPath -Name 'Icon' -Value "$emacsClient,0"
-    Set-ItemProperty -LiteralPath $cmdPath -Name '(Default)' -Value $command
-}
-
-# Files - Open with Emacs
-$powershell = (Get-Command pwsh.exe -ErrorAction Stop).Source
-$clientCommand = "`"$powershell`" -NoProfile -WindowStyle Hidden -File `"$emacsWindowsLauncher`" -Client -Gui"
-Set-ContextMenu 'Software\Classes\*\shell\OpenWithEmacs' 'Open with Emacs' "$clientCommand -n `"%1`""
-Write-Host '  Added: Open with Emacs (files)' -ForegroundColor Green
-
-# Directories - Open in Emacs
-Set-ContextMenu 'Software\Classes\Directory\shell\OpenInEmacs' 'Open in Emacs' "$clientCommand -n `"%V`""
-Write-Host '  Added: Open in Emacs (directories)' -ForegroundColor Green
-
-# Directory background - Open in Emacs
-Set-ContextMenu 'Software\Classes\Directory\Background\shell\OpenInEmacs' 'Open in Emacs' "$clientCommand -n `"%V`""
-Write-Host '  Added: Open in Emacs (folder background)' -ForegroundColor Green
 & $emacsShortcutInstaller
 Write-Host "`nDoom setup complete." -ForegroundColor Cyan
-'@
-
-& ([scriptblock]::Create($scriptBlock))

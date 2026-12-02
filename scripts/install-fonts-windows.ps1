@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+if (-not ('DotfilesFonts' -as [type])) {
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -15,10 +16,14 @@ public static class DotfilesFonts {
         IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
 }
 '@
+}
 
 $fontDir = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'
 $fontRegistry = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
-New-Item -Path $fontRegistry -Force | Out-Null
+if (-not (Test-Path -LiteralPath $fontRegistry)) {
+    New-Item -Path $fontRegistry -Force | Out-Null
+}
+$script:dotfilesFontsChanged = $false
 $installedFamilies = @((New-Object System.Drawing.Text.InstalledFontCollection).Families |
     ForEach-Object { $_.Name })
 $nerdFontsVersion = 'v3.4.0'
@@ -27,7 +32,21 @@ $libronVersion = 'v0.25'
 
 function Get-IosevkaAssetUrl {
     param([Parameter(Mandatory)][string]$Variant)
-    $release = Invoke-RestMethod 'https://api.github.com/repos/be5invis/Iosevka/releases/latest' -UseBasicParsing
+    $gh = Get-Command gh -CommandType Application -ErrorAction SilentlyContinue
+    $authenticated = $false
+    if ($gh) {
+        & $gh.Source auth status --hostname github.com *> $null
+        $authenticated = $LASTEXITCODE -eq 0
+    }
+    if ($authenticated) {
+        $json = & $gh.Source api --hostname github.com repos/be5invis/Iosevka/releases/latest
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not resolve the Iosevka release through GitHub CLI (exit $LASTEXITCODE)."
+        }
+        $release = ($json -join "`n") | ConvertFrom-Json
+    } else {
+        $release = Invoke-RestMethod 'https://api.github.com/repos/be5invis/Iosevka/releases/latest' -UseBasicParsing
+    }
     $asset = $release.assets | Where-Object {
         $_.name -match "^PkgTTF-Iosevka$Variant-[0-9].*\.zip$"
     } | Select-Object -First 1
@@ -92,6 +111,7 @@ function Install-FontArchive {
                 [void][DotfilesFonts]::AddFontResource($destination)
             }
             Write-Host "  Installed $($fonts.Count) $Name font files for this user." -ForegroundColor Green
+            $script:dotfilesFontsChanged = $true
         } finally {
             $zip.Dispose()
         }
@@ -125,6 +145,8 @@ Install-FontArchive -Name 'FiraSans' -Families @('Fira Sans') `
     -Url 'https://github.com/mozilla/Fira/archive/refs/tags/4.202.zip' -FileNamePattern 'FiraSans*.otf'
 
 # Tell running apps about newly registered fonts; Emacs may still need a restart.
-$result = [IntPtr]::Zero
-[void][DotfilesFonts]::SendMessageTimeout([IntPtr]0xffff, 0x001D,
-    [IntPtr]::Zero, [IntPtr]::Zero, 2, 1000, [ref]$result)
+if ($script:dotfilesFontsChanged) {
+    $result = [IntPtr]::Zero
+    [void][DotfilesFonts]::SendMessageTimeout([IntPtr]0xffff, 0x001D,
+        [IntPtr]::Zero, [IntPtr]::Zero, 2, 1000, [ref]$result)
+}

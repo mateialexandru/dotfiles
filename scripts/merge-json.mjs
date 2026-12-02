@@ -28,7 +28,10 @@ for (const source of sources) {
   result = merge(result, JSON.parse(fs.readFileSync(source, "utf8")));
 }
 
-fs.mkdirSync(path.dirname(target), { recursive: true });
-const temporary = `${target}.tmp.${process.pid}`;
-fs.writeFileSync(temporary, `${JSON.stringify(result, null, 2)}\n`);
-fs.renameSync(temporary, target);
+const content = `${JSON.stringify(result, null, 2)}\n`;
+if (!fs.existsSync(target) || fs.readFileSync(target, "utf8") !== content) {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const temporary = `${target}.tmp.${process.pid}`;
+  fs.writeFileSync(temporary, content);
+  fs.renameSync(temporary, target);
+}

@@ -1,4 +1,5 @@
 $ErrorActionPreference = "Stop"
+. "$PSScriptRoot\install-state.ps1"
 
 $dotfilesDir = Split-Path -Parent $PSScriptRoot
 $userHome = [Environment]::GetFolderPath("UserProfile")
@@ -43,7 +44,7 @@ if ($LASTEXITCODE -ne 0) { throw "Could not compose Pi settings." }
 if ($LASTEXITCODE -ne 0) { throw "Could not compose Pi models." }
 
 $contextText = ($contexts | ForEach-Object { Get-Content $_ -Raw }) -join "`n`n"
-[IO.File]::WriteAllText((Join-Path $piHome "AGENTS.md"), "$contextText`n")
+[void](Set-DotfilesInstallContent -Path (Join-Path $piHome 'AGENTS.md') -Content "$contextText`n")
 
 foreach ($hook in $hooks) {
     Write-Host "Applying Pi layer: $hook"

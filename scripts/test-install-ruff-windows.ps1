@@ -1,5 +1,6 @@
 # Offline tests of WinGet delegation; no downloads or persistent changes.
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\windows-architecture.ps1"
 $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile(
@@ -19,7 +20,7 @@ foreach ($case in @('reuse', 'broken', 'recover-path', 'no-consent', 'invalid-ve
         $script:installs = 0
         function ruff {
             $global:LASTEXITCODE = if ($case -eq 'broken') { 7 } else { 0 }
-            if ($case -eq 'version-mismatch') { 'ruff 0.1.0' } else { 'ruff 0.17.2' }
+            if ($case -eq 'version-mismatch') { 'ruff 0.1.0' } else { 'ruff 0.17.6' }
         }
         function Get-Command($Name, $ErrorAction) {
             if ($Name -eq 'ruff' -and $script:installed) {
@@ -32,7 +33,8 @@ foreach ($case in @('reuse', 'broken', 'recover-path', 'no-consent', 'invalid-ve
         function winget {
             $script:installs++
             foreach ($argument in @('install', '--id', 'astral-sh.ruff', '--version',
-                                     '0.17.2', '--source', 'winget', '--no-upgrade')) {
+                                     '0.17.6', '--source', 'winget', '--no-upgrade', '--architecture',
+                                     (Get-DotfilesWindowsArchitecture))) {
                 if ($argument -notin $args) { throw "Missing WinGet safeguard: $argument" }
             }
             $global:LASTEXITCODE = if ($case -eq 'cancelled') { 2 } else { 0 }
@@ -40,7 +42,7 @@ foreach ($case in @('reuse', 'broken', 'recover-path', 'no-consent', 'invalid-ve
         }
         $version = switch ($case) {
             'invalid-version' { 'latest' }
-            default { '0.17.2' }
+            default { '0.17.6' }
         }
         $options = @{ Version = $version; AllowDownloads = ($case -ne 'no-consent') }
         $failed = $false
@@ -52,7 +54,7 @@ foreach ($case in @('reuse', 'broken', 'recover-path', 'no-consent', 'invalid-ve
         $installAttempted = $case -in @('install', 'cancelled', 'version-mismatch', 'missing-executable')
         if ($script:installs -ne [int]$installAttempted) { throw "Unexpected install/retry: $case" }
         if ($case -eq 'install') {
-            Install-Ruff -Version '0.17.2'
+            Install-Ruff -Version '0.17.6'
             if ($script:installs -ne 1) { throw 'Second run installed instead of reusing Ruff' }
         }
     }

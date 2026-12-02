@@ -7,7 +7,13 @@
 $script:DoomBin = Join-Path $PSScriptRoot '..\..\scripts\invoke-doom.ps1'
 $script:DotfilesEmacsLauncher = Join-Path $PSScriptRoot '..\..\scripts\emacs-windows.ps1'
 
-function emacs { & $script:DotfilesEmacsLauncher -EmacsArguments @($args) }
+function emacs {
+    if (@($args | Where-Object { $_ -like '-*' }).Count) {
+        & $script:DotfilesEmacsLauncher -EmacsArguments @($args)
+    } else {
+        & $script:DotfilesEmacsLauncher -DoomClient -EmacsArguments @($args)
+    }
+}
 function emacsclient { & $script:DotfilesEmacsLauncher -Client -EmacsArguments @($args) }
 function emacsclientw { & $script:DotfilesEmacsLauncher -Client -Gui -EmacsArguments @($args) }
 

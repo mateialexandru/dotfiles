@@ -15,6 +15,9 @@ configuration to preserve or copy machine-specific/private values into public fi
 
 - Keep changes scoped and cross-platform unless the file is explicitly platform-specific.
 - Preserve installer idempotency and existing installations where possible.
+- Keep `install.ps1` as the single Windows reconciliation entry point. Unchanged
+  repeated runs must be no-ops; update only changed inputs or missing outputs.
+  Keep Doom upstream upgrades explicit via `sys doom upgrade`, never on install.
 - Put private or machine-specific settings in optional layers under
   `~/.config/dotfiles/layers.d/`, not in this repository.
 - Read the relevant ADR in `docs/decisions/` before changing architecture, package choices,

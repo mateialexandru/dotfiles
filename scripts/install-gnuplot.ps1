@@ -1,12 +1,11 @@
 # The WinGet Gnuplot package declares machine scope and can request elevation.
 param(
-    [Parameter(Mandatory)]
-    [ValidateNotNullOrEmpty()]
     [string]$Version,
     [switch]$AllowElevation
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\windows-architecture.ps1"
 
 function Add-GnuplotPath {
     # WinGet's machine-scoped installer does not always register its bin directory.
@@ -29,12 +28,14 @@ if ($command) {
     return
 }
 if (-not $AllowElevation) {
-    throw 'Gnuplot requires a machine-wide WinGet install. Review the version and rerun with -AllowElevation only if permitted.'
+    throw 'Gnuplot is missing and machine-wide installation is disabled. Provision it beforehand or allow elevation if permitted.'
 }
 
-Write-Host "Installing Gnuplot $Version through WinGet (machine scope; elevation expected)."
-& winget install --id gnuplot.gnuplot --version $Version --source winget --exact `
-    --scope machine --no-upgrade --accept-source-agreements --accept-package-agreements
+$versionArguments = if ($Version) { @('--version', $Version) } else { @() }
+Write-Host "Installing Gnuplot through WinGet (machine scope; elevation expected)."
+$architecture = Get-DotfilesWingetArchitecture -Id 'gnuplot.gnuplot'
+& winget install --id gnuplot.gnuplot @versionArguments --source winget --exact `
+    --architecture $architecture --scope machine --no-upgrade --accept-source-agreements --accept-package-agreements
 if ($LASTEXITCODE -notin @(0, -1978335135)) {
     throw "Gnuplot installation failed or was cancelled (exit $LASTEXITCODE). No retry will be attempted."
 }

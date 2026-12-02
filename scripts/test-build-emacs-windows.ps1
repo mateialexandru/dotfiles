@@ -63,9 +63,11 @@ $originalExit = $global:LASTEXITCODE
 New-Item -ItemType Directory -Path "$fixture\scripts", "$fixture\.build\emacs" -Force | Out-Null
 try {
     Copy-Item "$PSScriptRoot\build-emacs-windows.ps1", "$PSScriptRoot\build-emacs-windows.sh",
-        "$PSScriptRoot\test-emacs-windows.el", "$PSScriptRoot\emacs-windows.ps1" "$fixture\scripts"
+        "$PSScriptRoot\test-emacs-windows.el", "$PSScriptRoot\emacs-windows.ps1",
+        "$PSScriptRoot\windows-architecture.ps1" "$fixture\scripts"
     & {
         . "$fixture\scripts\build-emacs-windows.ps1"
+        function Get-DotfilesWindowsArchitecture { 'x64' }
         $root = Join-Path $fixture '.build\emacs'
         $msys = Join-Path $root 'msys64'
         New-Item -ItemType Directory -Path "$msys\usr\bin" -Force | Out-Null
@@ -229,6 +231,75 @@ try {
         Write-Host 'PASS: bootstrap hash and exclusive build lock'
     }
     & {
+        . "$fixture\scripts\build-emacs-windows.ps1"
+        function Get-DotfilesWindowsArchitecture { 'arm64' }
+        $root = Join-Path $fixture '.build\emacs'
+        $msys = Join-Path $root 'msys-arm64'
+        New-Item -ItemType Directory -Path "$msys\usr\bin", "$msys\clangarm64\bin" -Force | Out-Null
+        New-Item -ItemType File -Path "$msys\usr\bin\bash.exe", "$msys\.dotfiles-initialized" | Out-Null
+        $script:calls = @()
+        function Test-Inventory { $global:LASTEXITCODE = 0; 'native-fixture-package 1.0' }
+        function Save-EmacsSourceInput {
+            param($Inputs, $Directory)
+            Assert-True ($Inputs.Count -eq 4) 'ARM64 portability inputs were not pinned'
+            $script:calls += 'inputs'
+        }
+        function Invoke-EmacsBuildStage {
+            param($Stage, $Extra)
+            $script:calls += $Stage
+            Assert-True ($env:MSYSTEM -eq 'CLANGARM64') 'ARM64 build selected an emulated compiler'
+            Assert-True ($compilerRoot -eq "$msys\clangarm64") 'ARM64 build selected the wrong runtime'
+            Assert-True ($configuration.configureOptions -contains '--without-native-compilation') 'ARM64 build requires the unfinished JIT toolchain'
+            Assert-True ($configuration.configureOptions -contains '--with-tree-sitter') 'ARM64 build lost a required feature'
+            if ($Stage -eq 'dependencies') { Set-Variable bash 'Test-Inventory' -Scope 1 }
+            if ($Stage -eq 'build') {
+                New-Item -ItemType Directory -Path "$($Extra[0])\install\bin" -Force | Out-Null
+                Set-Content -LiteralPath "$($Extra[0])\install\bin\emacs.exe" 'completed ARM64 candidate'
+            }
+        }
+        function Invoke-BuildNative {
+            param($Executable, $Arguments)
+            $script:calls += 'validate'
+            Assert-True (($Arguments -join ' ') -match 'expected-architecture "arm64"') 'ARM64 validation did not check architecture'
+            Assert-True (($Arguments -join ' ') -match 'require-native-compilation nil') 'ARM64 validation requires native Lisp compilation'
+            Assert-True (-not $env:EMACS_NATIVE_COMP_ROOT) 'ARM64 validation inherited an unrelated JIT runtime'
+        }
+        function Get-EmacsBuildVersion { '31.2' }
+        Invoke-EmacsBuild
+        Assert-True (($script:calls -join ',') -eq 'dependencies,inputs,source,build,validate') 'ARM64 candidate skipped a build stage'
+        Assert-True (-not (Test-Path "$root\pending.json")) 'Accepted ARM64 candidate still marked pending'
+        $report = Get-Content "$root\accepted.json" -Raw | ConvertFrom-Json
+        Assert-True ($report.architecture -eq 'arm64' -and $report.nativeCompilation -eq $false) 'ARM64 feature policy was not recorded'
+        Assert-True ($report.sourceInputs.Count -eq 4) 'ARM64 source provenance was lost'
+        $buildReport = Join-Path (Split-Path (Split-Path (Split-Path $report.executable))) 'build.json'
+        Assert-True ((Get-Content $buildReport -Raw) -ceq (Get-Content "$root\accepted.json" -Raw)) 'Acceptance differs from the validated build report'
+        Write-Host 'PASS: ARM64 recipe, architecture checks, source provenance and validated acceptance'
+    }
+    & {
+        . "$fixture\scripts\build-emacs-windows.ps1"
+        function Invoke-WebRequest {
+            param($Uri, $OutFile)
+            Set-Content -LiteralPath $OutFile 'wrong source input'
+        }
+        $failed = $false
+        try {
+            Save-EmacsSourceInput -Inputs @(@{ name = 'test.patch'; uri = 'https://example.invalid/test.patch'; sha256 = '0' * 64 }) `
+                -Directory "$fixture\bad-inputs"
+        } catch { $failed = $_ -match 'SHA-256 mismatch' }
+        Assert-True ($failed -and -not (Test-Path "$fixture\bad-inputs\test.patch")) 'Unverified source input was promoted'
+        $cachedInput = "$fixture\bad-inputs\cached.patch"
+        Set-Content -LiteralPath $cachedInput 'pinned source input'
+        $inputFiles = @(@{ name = 'cached.patch'; uri = 'https://example.invalid/cached.patch'; sha256 = (Get-FileHash $cachedInput).Hash })
+        Save-EmacsSourceInput -Inputs $inputFiles -Directory "$fixture\bad-inputs"
+        Assert-True ((Get-Content "$fixture\bad-inputs\inputs.sha256") -eq "$($inputFiles[0].sha256)  cached.patch") 'Source input manifest did not select the verified inputs'
+        Set-Content -LiteralPath $cachedInput 'tampered source input'
+        $failed = $false
+        try { Save-EmacsSourceInput -Inputs $inputFiles -Directory "$fixture\bad-inputs" }
+        catch { $failed = $_ -match 'Cached Emacs source input SHA-256 mismatch' }
+        Assert-True $failed 'Changed cached source input was trusted'
+        Write-Host 'PASS: ARM64 source input hash rejection'
+    }
+    & {
         . "$fixture\scripts\emacs-windows.ps1"
         $receipt = "$fixture\.build\emacs\accepted.json"
         Remove-Item -LiteralPath $receipt
@@ -242,19 +313,34 @@ try {
             ConvertTo-Json | Set-Content $receipt
         $runtime = Get-DotfilesEmacsRuntime
         Assert-True ($runtime.Executable -eq $hostExe) 'Launch depends on current build configuration'
+        Assert-True $runtime.NativeCompilation 'Legacy acceptance lost its native-compilation requirement'
+        Remove-Item -LiteralPath "$fixture\compiler\bin\libgccjit-0.dll"
+        $failed = $false
+        try { Get-DotfilesEmacsRuntime } catch { $failed = $_ -match 'incomplete' }
+        Assert-True $failed 'A missing required JIT runtime was ignored'
+        @{ executable = $hostExe; compilerRoot = "$fixture\compiler"; nativeCompilation = $false } |
+            ConvertTo-Json | Set-Content $receipt
+        $runtime = Get-DotfilesEmacsRuntime
+        Assert-True (-not $runtime.NativeCompilation) 'ARM64 runtime still requires libgccjit'
+        New-Item -ItemType File -Path "$fixture\compiler\bin\libgccjit-0.dll" | Out-Null
         $argumentsFile = "$fixture\arguments.ps1"
         Set-Content $argumentsFile @'
-param([string]$PathValue, [string]$QuotedValue, [int]$Result, [string]$ExpectedServer)
+param([string]$PathValue, [string]$QuotedValue, [int]$Result, [string]$ExpectedServer,
+      [switch]$WithoutNative, [string]$RuntimeRoot)
 if ($PathValue -cne 'C:\space path\' -or $QuotedValue -cne 'say "hi"') { exit 2 }
-if (-not $env:EMACS_NATIVE_COMP_ROOT -or "$env:EMACS_NATIVE_COMP_ROOT\bin" -notin ($env:PATH -split ';')) { exit 3 }
+if ($WithoutNative) {
+    if ($env:EMACS_NATIVE_COMP_ROOT -or "$RuntimeRoot\bin" -notin ($env:PATH -split ';')) { exit 3 }
+} elseif (-not $env:EMACS_NATIVE_COMP_ROOT -or "$env:EMACS_NATIVE_COMP_ROOT\bin" -notin ($env:PATH -split ';')) { exit 3 }
 if ($ExpectedServer -and $env:EMACS_SERVER_FILE -cne $ExpectedServer) { exit 4 }
 'captured-output'
 exit $Result
 '@
+        $script:fixtureNativeCompilation = $true
         function Get-DotfilesEmacsRuntime {
             [pscustomobject]@{
                 Executable = $hostExe; GuiExecutable = $hostExe
                 Client = $hostExe; GuiClient = $hostExe; CompilerRoot = "$fixture\compiler"
+                NativeCompilation = $script:fixtureNativeCompilation
             }
         }
         $arguments = @('-NoProfile', '-File', $argumentsFile, '-PathValue', 'C:\space path\',
@@ -269,6 +355,11 @@ exit $Result
             Assert-True $failed 'Process failure was hidden'
             Assert-True ($env:PATH -eq $beforePath -and $env:EMACS_NATIVE_COMP_ROOT -eq $beforeCompiler) 'Launcher leaked environment'
         }
+        $script:fixtureNativeCompilation = $false
+        try {
+            Invoke-DotfilesEmacs -Arguments ($arguments + @('0', '-WithoutNative', '-RuntimeRoot', "$fixture\compiler")) | Out-Null
+            Assert-True ($env:PATH -eq $beforePath -and $env:EMACS_NATIVE_COMP_ROOT -eq $beforeCompiler) 'ARM64 launcher leaked environment'
+        } finally { $script:fixtureNativeCompilation = $true }
         $beforeServer = $env:EMACS_SERVER_FILE
         try {
             foreach ($configuredServer in @('', 'C:\custom server\connection')) {
@@ -327,7 +418,7 @@ exit $Result
                 Assert-True ($launches.Count -eq $(if ($states[0]) { 1 } else { 2 })) 'Doom started an unnecessary daemon or omitted startup'
                 $clientLaunch = $launches[$launches.Count - 1]
                 Assert-True ($clientLaunch.Client -and $clientLaunch.Gui -and
-                    ($clientLaunch.Arguments -join '|') -ceq "--server-file|$doomDirectory\server\server|-c|-n") 'Doom did not open a client on its explicit server'
+                    ($clientLaunch.Arguments -join '|') -ceq "--server-file|$doomDirectory\server\server|--reuse-frame|--no-wait|--") 'Doom did not reuse a client on its explicit server'
                 if (-not $states[0]) {
                     Assert-True (($launches[0].Arguments -join '|') -ceq "--daemon|--init-directory=$doomDirectory") 'Daemon lost its explicit Doom init directory'
                     Assert-True ($probeTimeouts.Count -eq 3 -and
@@ -335,6 +426,11 @@ exit $Result
                         $probeTimeouts[2] -lt $probeTimeouts[1]) 'Cold startup probes did not share the remaining readiness budget'
                 }
             }
+            $launches.Clear()
+            $probes.Enqueue($true)
+            Open-DotfilesDoom -Paths @('relative file.txt', "$fixture\folder with spaces\")
+            Assert-True (($launches[0].Arguments[-2..-1] -join '|') -ceq
+                "$(Join-Path $PWD 'relative file.txt')|$fixture\folder with spaces\") 'File/folder paths were not preserved and resolved in the caller directory'
             $launches.Clear()
             $probes.Enqueue($false)
             $failed = $false
@@ -351,6 +447,9 @@ exit $Result
     & {
         $shortcutRoot = Join-Path $fixture 'shortcut repo with spaces'
         $programs = Join-Path $shortcutRoot 'Programs'
+        $sendTo = Join-Path $shortcutRoot 'SendTo'
+        $classes = "HKCU:\Software\DotfilesEmacsTest-$([guid]::NewGuid().ToString('N'))"
+        $installArguments = @{ ProgramsDirectory = $programs; SendToDirectory = $sendTo; ClassesRoot = $classes }
         $homeDirectory = Join-Path $shortcutRoot 'user home'
         $doomDirectory = Join-Path $homeDirectory '.config\emacs'
         $compiler = Join-Path $shortcutRoot 'compiler'
@@ -365,51 +464,129 @@ exit $Result
             $env:USERPROFILE = $homeDirectory
             $shell = New-Object -ComObject WScript.Shell
             $shortcutPath = Join-Path $programs 'Doom Emacs.lnk'
-            $expectedArguments = "-NoLogo -NoProfile -WindowStyle Hidden -File `"$shortcutRoot\scripts\emacs-windows.ps1`" -DoomClient"
+            New-Item -Path "$classes\.txt\OpenWithProgids" -Force | Out-Null
+            Set-ItemProperty -LiteralPath "$classes\.txt" -Name '(Default)' -Value 'Existing.Text'
+            Set-ItemProperty -LiteralPath "$classes\.txt\OpenWithProgids" -Name 'Existing.Editor' -Value ''
+            . "$shortcutRoot\scripts\emacs-windows.ps1"
             foreach ($build in @('first build', 'replacement build')) {
-                New-Item -ItemType Directory -Path "$shortcutRoot\$build" | Out-Null
-                New-Item -ItemType File -Path "$shortcutRoot\$build\emacs.exe", "$shortcutRoot\$build\runemacs.exe",
-                    "$shortcutRoot\$build\emacsclient.exe", "$shortcutRoot\$build\emacsclientw.exe" | Out-Null
-                @{ executable = "$shortcutRoot\$build\emacs.exe"; compilerRoot = $compiler } |
+                New-Item -ItemType Directory -Path "$shortcutRoot\$build\bin" -Force | Out-Null
+                $iconDirectory = "$shortcutRoot\$build\share\icons\hicolor\scalable\apps"
+                New-Item -ItemType Directory -Path $iconDirectory -Force | Out-Null
+                New-Item -ItemType File -Path "$iconDirectory\emacs.ico" | Out-Null
+                New-Item -ItemType File -Path "$shortcutRoot\$build\bin\emacs.exe", "$shortcutRoot\$build\bin\runemacs.exe",
+                    "$shortcutRoot\$build\bin\emacsclient.exe", "$shortcutRoot\$build\bin\emacsclientw.exe" | Out-Null
+                @{ executable = "$shortcutRoot\$build\bin\emacs.exe"; compilerRoot = $compiler } |
                     ConvertTo-Json | Set-Content -LiteralPath $receiptPath
-                & "$shortcutRoot\scripts\install-emacs-shortcut.ps1" -ProgramsDirectory $programs
+                & "$shortcutRoot\scripts\install-emacs-shortcut.ps1" @installArguments
                 $shortcut = $shell.CreateShortcut($shortcutPath)
-                Assert-True ($shortcut.TargetPath -eq (Join-Path $PSHOME 'pwsh.exe')) 'Shortcut bypasses PowerShell 7'
-                Assert-True ($shortcut.Arguments -ceq $expectedArguments) 'Shortcut lost the managed launcher, Doom directory, or quoting'
+                $configuration = Get-DotfilesDoomClientConfiguration
+                Assert-True ($shortcut.TargetPath -eq $configuration.Target) 'Shortcut bypasses the selected client'
+                Assert-True ($shortcut.Arguments -ceq (ConvertTo-DotfilesWindowsCommandLine $configuration.Arguments)) 'Shortcut lost the managed fallback or quoting'
+                if ($configuration.NativeClient) {
+                    Assert-True ($shortcut.TargetPath -eq "$shortcutRoot\$build\bin\emacsclientw.exe" -and
+                        '--reuse-frame' -in $configuration.Arguments -and '--alternate-editor' -in $configuration.Arguments) 'Warm launch is not a native, frame-reusing client with cold fallback'
+                }
                 Assert-True ($shortcut.WorkingDirectory -eq $homeDirectory) 'Shortcut starts in the installer directory'
-                Assert-True ($shortcut.IconLocation -eq "$shortcutRoot\$build\runemacs.exe,0") 'Shortcut retained the old build icon'
+                Assert-True ($shortcut.IconLocation -eq "$iconDirectory\emacs.ico,0") 'Shortcut did not use the installed Emacs icon'
+                $sendShortcut = $shell.CreateShortcut((Join-Path $sendTo 'Doom Emacs.lnk'))
+                Assert-True ($sendShortcut.TargetPath -eq $shortcut.TargetPath -and $sendShortcut.Arguments -eq $shortcut.Arguments) 'Send to does not use the same daemon client'
+                Assert-True ((Get-Item -LiteralPath "$classes\.txt").GetValue('') -eq 'Existing.Text' -and
+                    $null -ne (Get-Item -LiteralPath "$classes\.txt\OpenWithProgids").GetValue('Existing.Editor') -and
+                    $null -ne (Get-Item -LiteralPath "$classes\.txt\OpenWithProgids").GetValue('Dotfiles.DoomEmacs')) 'Open with replaced existing file associations'
+                $fileCommand = (Get-Item -LiteralPath "$classes\*\shell\OpenWithEmacs\command").GetValue('')
+                Assert-True ($fileCommand.EndsWith('"%1"') -and $fileCommand.Contains($configuration.Target)) 'File action lost the client or file placeholder'
+                $folderCommand = (Get-Item -LiteralPath "$classes\Directory\Background\shell\OpenInEmacs\command").GetValue('')
+                Assert-True ($folderCommand.EndsWith('"%V\."')) 'Folder background does not preserve drive-root quoting'
+                $shortcutTime = (Get-Item -LiteralPath $shortcutPath).LastWriteTimeUtc
+                $sendTime = (Get-Item -LiteralPath (Join-Path $sendTo 'Doom Emacs.lnk')).LastWriteTimeUtc
+                & "$shortcutRoot\scripts\install-emacs-shortcut.ps1" @installArguments
+                Assert-True ((Get-Item -LiteralPath $shortcutPath).LastWriteTimeUtc -eq $shortcutTime -and
+                    (Get-Item -LiteralPath (Join-Path $sendTo 'Doom Emacs.lnk')).LastWriteTimeUtc -eq $sendTime) `
+                    'Unchanged desktop reconciliation rewrote existing shortcuts'
                 $shortcut.Arguments = 'stale shortcut'
                 $shortcut.Save()
             }
-            foreach ($missing in @($receiptPath, "$doomDirectory\early-init.el", "$shortcutRoot\replacement build\emacsclientw.exe")) {
+            foreach ($missing in @($receiptPath, "$doomDirectory\early-init.el", "$shortcutRoot\replacement build\bin\emacsclientw.exe")) {
                 $beforeShortcut = (Get-FileHash -LiteralPath $shortcutPath).Hash
                 Move-Item -LiteralPath $missing -Destination "$missing.saved"
                 try {
                     $failure = $null
-                    try { & "$shortcutRoot\scripts\install-emacs-shortcut.ps1" -ProgramsDirectory $programs }
+                    try { & "$shortcutRoot\scripts\install-emacs-shortcut.ps1" @installArguments }
                     catch { $failure = $_ }
                     Assert-True ($null -ne $failure) "Shortcut ignored missing prerequisite: $missing"
                     Assert-True ((Get-FileHash -LiteralPath $shortcutPath).Hash -eq $beforeShortcut) 'Failed setup changed the existing shortcut'
                 } finally { Move-Item -LiteralPath "$missing.saved" -Destination $missing }
             }
-            & "$shortcutRoot\scripts\install-emacs-shortcut.ps1" -ProgramsDirectory $programs
-            Set-Content -LiteralPath "$shortcutRoot\scripts\emacs-windows.ps1" @'
-param([switch]$DoomClient)
-if (-not $DoomClient) { exit 9 }
-exit 0
+            & {
+                function New-Object {
+                    param($ComObject)
+                    Assert-True ($ComObject -eq 'Scripting.FileSystemObject') 'Unexpected COM dependency'
+                    $filesystem = [pscustomobject]@{}
+                    $filesystem | Add-Member ScriptMethod GetFile {
+                        param($Path)
+                        [pscustomobject]@{ ShortPath = $Path }
+                    }
+                    return $filesystem
+                }
+                $configuration = Get-DotfilesDoomClientConfiguration
+                Assert-True (-not $configuration.NativeClient -and
+                    $configuration.Target -eq (Join-Path $PSHOME 'pwsh.exe') -and
+                    '-DoomClient' -in $configuration.Arguments) 'Unavailable short paths lost the safe managed launcher'
+            }
+            $argumentProbe = Join-Path $shortcutRoot 'quote probe.ps1'
+            $argumentResult = Join-Path $shortcutRoot 'quote result.json'
+            Set-Content -LiteralPath $argumentProbe @'
+param([string]$Result)
+ConvertTo-Json -InputObject @($args) -Compress | Set-Content -LiteralPath $Result
 '@
-            $shortcut = $shell.CreateShortcut($shortcutPath)
-            $start = [Diagnostics.ProcessStartInfo]::new($shortcut.TargetPath)
+            $expected = @('C:\space path\', 'say "hi"', '', 'C:\name&other\file.txt')
+            $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
             $start.UseShellExecute = $false
-            $start.Arguments = $shortcut.Arguments
+            $start.Arguments = ConvertTo-DotfilesWindowsCommandLine (@('-NoProfile', '-File', $argumentProbe, '-Result', $argumentResult) + $expected)
             $process = [Diagnostics.Process]::Start($start)
             $process.WaitForExit()
-            Assert-True ($process.ExitCode -eq 0) 'Windows could not pass the shortcut arguments to the GUI launcher'
-            Write-Host 'PASS: Start menu shortcut creation, repair, accepted build changes, failures and client-or-daemon invocation'
+            $actual = @(Get-Content -LiteralPath $argumentResult -Raw | ConvertFrom-Json)
+            Assert-True ($process.ExitCode -eq 0 -and $actual.Count -eq $expected.Count -and
+                -not (Compare-Object $actual $expected -CaseSensitive)) 'Windows command-line quoting changed arguments'
+            Write-Host 'PASS: native client shortcuts, Send to, non-destructive Open with, folder actions and Windows argument quoting'
         } finally {
             if ($process) { $process.Dispose() }
             $env:USERPROFILE = $previousProfile
+            if (Test-Path -LiteralPath $classes) { Remove-Item -LiteralPath $classes -Recurse -Force }
         }
+    }
+    & {
+        . "$fixture\scripts\build-emacs-windows.ps1"
+        $programs = Join-Path $fixture 'acceptance Programs'
+        $marker = Join-Path $fixture 'scripts\shortcut-refreshed'
+        New-Item -ItemType Directory -Path $programs -Force | Out-Null
+        Set-Content -LiteralPath "$fixture\scripts\install-emacs-shortcut.ps1" @'
+Set-Content -LiteralPath (Join-Path $PSScriptRoot 'shortcut-refreshed') -Value 'refreshed'
+'@
+        Update-EmacsShellIntegration -ProgramsDirectory $programs
+        Assert-True (-not (Test-Path -LiteralPath $marker)) 'Building Emacs created an unsolicited desktop integration'
+        New-Item -ItemType File -Path (Join-Path $programs 'Doom Emacs.lnk') | Out-Null
+        Update-EmacsShellIntegration -ProgramsDirectory $programs
+        Assert-True (Test-Path -LiteralPath $marker) 'Accepting a later build did not refresh installed native-client entries'
+        Write-Host 'PASS: accepted-build refresh preserves native shortcut selection without unsolicited setup'
+    }
+    & {
+        $profilePath = Join-Path $PSScriptRoot '..\config\shell\doom.ps1'
+        $ast = [Management.Automation.Language.Parser]::ParseFile($profilePath, [ref]$null, [ref]$null)
+        $function = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'emacs' }, $true)
+        . ([scriptblock]::Create($function.Extent.Text))
+        $script:DotfilesEmacsLauncher = 'Invoke-EmacsProfileProbe'
+        function Invoke-EmacsProfileProbe {
+            param([switch]$DoomClient, [string[]]$EmacsArguments)
+            $script:profileLaunch = @{ Daemon = [bool]$DoomClient; Arguments = @($EmacsArguments) }
+        }
+        emacs 'a file.txt' '.'
+        Assert-True ($script:profileLaunch.Daemon -and
+            ($script:profileLaunch.Arguments -join '|') -eq 'a file.txt|.') 'Plain shell opens bypass the daemon'
+        emacs '--batch' '--version'
+        Assert-True (-not $script:profileLaunch.Daemon -and
+            ($script:profileLaunch.Arguments -join '|') -eq '--batch|--version') 'Explicit editor flags lost direct invocation'
+        Write-Host 'PASS: PowerShell file opens reuse the daemon while explicit editor flags are preserved'
     }
 } finally {
     Remove-Item -LiteralPath $fixture -Recurse -Force

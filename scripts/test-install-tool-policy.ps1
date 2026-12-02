@@ -1,5 +1,7 @@
 # Offline policy tests: all package-manager calls and tool discovery are mocked.
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\windows-architecture.ps1"
+. "$PSScriptRoot\install-state.ps1"
 $root = $PSScriptRoot
 $originalPath = $env:PATH
 $originalExit = $global:LASTEXITCODE
@@ -13,14 +15,15 @@ function Assert-True($condition, $message) {
 try {
     foreach ($case in @(
         'python-existing', 'python-missing', 'python-broken', 'python-download-fails',
-        'python-pinned-install', 'python-ruff-uv-only', 'gnuplot-existing', 'gnuplot-no-elevation',
-        'gnuplot-cancelled', 'gnuplot-pinned-install'
+        'python-pinned-install', 'python-default-install', 'python-invalid-version',
+        'python-ruff-uv-only', 'gnuplot-existing', 'gnuplot-no-elevation',
+        'gnuplot-cancelled', 'gnuplot-pinned-install', 'gnuplot-catalog-install'
     )) {
         $global:DotfilesPolicyCase = $case
         $global:DotfilesPolicyCalls = @()
         $global:DotfilesPolicyInstalled = $case -in @('python-existing', 'python-broken', 'gnuplot-existing')
         $expectedFailure = $case -in @(
-            'python-missing', 'python-broken', 'python-download-fails',
+            'python-missing', 'python-broken', 'python-download-fails', 'python-invalid-version',
             'python-ruff-uv-only', 'gnuplot-no-elevation', 'gnuplot-cancelled'
         )
         & {
@@ -30,19 +33,16 @@ try {
             }
             function ruff { $global:LASTEXITCODE = 0; 'ruff 0.16.7' }
             function gnuplot { $global:LASTEXITCODE = 0; 'gnuplot 6.0 patchlevel 4' }
-            function Test-UvExecutable { $global:LASTEXITCODE = 0; 'uv 0.13.8' }
             function Get-Command($Name, $ErrorAction, $CommandType) {
-                if ($Name -in @('uv', 'uvx')) {
-                    return [pscustomobject]@{ Source = 'Test-UvExecutable' }
-                }
                 if ($global:DotfilesPolicyInstalled -or
-                    ($Name -eq 'ruff' -and $global:DotfilesPolicyCase -in @('python-download-fails', 'python-pinned-install')) -or
+                    ($Name -eq 'ruff' -and $global:DotfilesPolicyCase -in @('python-download-fails', 'python-pinned-install', 'python-default-install', 'python-invalid-version')) -or
                     ($Name -eq 'pyright' -and $global:DotfilesPolicyCase -eq 'python-ruff-uv-only')) {
                     Microsoft.PowerShell.Core\Get-Command $Name -CommandType Function
                 }
             }
             function Test-Path { $false } # Never write the real user PATH.
-            function uv {
+            function uv { throw 'Pyright must not use the Python wrapper.' }
+            function npm {
                 $global:DotfilesPolicyCalls += ,@($args)
                 $global:LASTEXITCODE = if ($global:DotfilesPolicyCase -eq 'python-download-fails') { 1 } else { 0 }
             }
@@ -55,16 +55,21 @@ try {
             try {
                 if ($case -like 'python-*') {
                     if ($case -in @('python-download-fails', 'python-pinned-install')) {
-                        & (Join-Path $root 'install-python-tools.ps1') -AllowUvDownloads `
+                        & (Join-Path $root 'install-python-tools.ps1') -AllowPyrightDownloads `
                             -PyrightVersion '1.1.414' -RuffVersion '0.16.7'
+                    } elseif ($case -eq 'python-default-install') {
+                        & (Join-Path $root 'install-python-tools.ps1') -AllowPyrightDownloads
+                    } elseif ($case -eq 'python-invalid-version') {
+                        & (Join-Path $root 'install-python-tools.ps1') -AllowPyrightDownloads -PyrightVersion latest
                     } elseif ($case -eq 'python-ruff-uv-only') {
                         & (Join-Path $root 'install-python-tools.ps1') -AllowUvDownloads -RuffVersion '0.17.3'
                     } else {
                         & (Join-Path $root 'install-python-tools.ps1')
                     }
                 } else {
-                    & (Join-Path $root 'install-gnuplot.ps1') -Version '6.0 patchlevel 4' `
-                        -AllowElevation:($case -in @('gnuplot-cancelled', 'gnuplot-pinned-install'))
+                    $options = @{ AllowElevation = $case -in @('gnuplot-cancelled', 'gnuplot-pinned-install', 'gnuplot-catalog-install') }
+                    if ($case -ne 'gnuplot-catalog-install') { $options.Version = '6.0 patchlevel 4' }
+                    & (Join-Path $root 'install-gnuplot.ps1') @options
                 }
             } catch {
                 $failure = $_
@@ -74,19 +79,26 @@ try {
             $expectedCalls = switch ($case) {
                 'python-download-fails' { 1 }
                 'python-pinned-install' { 1 }
+                'python-default-install' { 1 }
                 'gnuplot-cancelled' { 1 }
                 'gnuplot-pinned-install' { 1 }
+                'gnuplot-catalog-install' { 1 }
                 default { 0 }
             }
             Assert-True ($global:DotfilesPolicyCalls.Count -eq $expectedCalls) "Unexpected package-manager calls: $case"
             foreach ($call in $global:DotfilesPolicyCalls) {
                 if ($case -like 'python-*') {
-                    Assert-True ($call[2] -match '^(pyright==1\.1\.414|ruff==0\.16\.7)$') 'uv version was not pinned'
-                    Assert-True ($call -notcontains '--force') 'uv must not force reinstall'
+                    $expected = if ($case -eq 'python-default-install') { 'pyright' } else { 'pyright@1.1.414' }
+                    Assert-True (($call -join ' ') -ceq "install --global $expected") `
+                        'Pyright must use npm global installation with an optional exact version and no registry override'
                 } else {
-                    foreach ($arg in @('--no-upgrade', '--scope', 'machine', '--source', 'winget',
-                                       '--version', '6.0 patchlevel 4')) {
+                    foreach ($arg in @('--no-upgrade', '--scope', 'machine', '--source', 'winget')) {
                         Assert-True ($call -contains $arg) "Missing WinGet safeguard: $arg"
+                    }
+                    if ($case -eq 'gnuplot-catalog-install') {
+                        Assert-True ($call -notcontains '--version') 'Default Gnuplot install must use catalog release selection'
+                    } else {
+                        Assert-True ($call[$call.IndexOf('--version') + 1] -eq '6.0 patchlevel 4') 'Gnuplot override was not forwarded'
                     }
                 }
             }
@@ -97,6 +109,8 @@ try {
     foreach ($scriptPath in @(
         [IO.Path]::Combine($root, '..', 'install.ps1'),
         [IO.Path]::Combine($root, 'install-prerequisites.ps1'),
+        [IO.Path]::Combine($root, 'windows-architecture.ps1'),
+        [IO.Path]::Combine($root, 'install-roslyn-lsp.ps1'),
         [IO.Path]::Combine($root, 'install-python-tools.ps1'),
         [IO.Path]::Combine($root, 'install-ruff-windows.ps1'),
         [IO.Path]::Combine($root, 'install-gnuplot.ps1'),
@@ -120,6 +134,27 @@ try {
                 'Doctor must not force unpinned Pyright or Ruff downloads'
             Assert-True ($ast.Extent.Text -match 'install-python-tools\.ps1') `
                 'Doctor must direct Python tool remediation through the policy helper'
+            & {
+                $testTool = $ast.Find({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                    $node.Name -eq 'Test-Tool'
+                }, $true)
+                . ([scriptblock]::Create($testTool.Extent.Text))
+                function Get-Command { [pscustomobject]@{ Source = 'fixture' } }
+                function dotnet { $global:LASTEXITCODE = 0; "$sdk [C:\dotnet\sdk]" }
+                function Get-ToolVersion {}
+                $Quiet = $true
+                foreach ($sdk in @('9.0.321', '10.0.100-preview.1', '10.0.404')) {
+                    $script:passed = 0
+                    $script:failed = 0
+                    $script:missingTools = @()
+                    $result = Test-Tool @{ Name = 'dotnet-sdk-10'; Fix = 'fixture' }
+                    Assert-True ($result -eq ($sdk -eq '10.0.404')) `
+                        'Doctor must require the stable baseline SDK, not merely a working dotnet command.'
+                }
+                Write-Host 'PASS: doctor rejects legacy and preview SDKs for the stable SDK baseline'
+            }
             $definition = $ast.Find({
                 param($node)
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
@@ -194,19 +229,143 @@ try {
                 Assert-True ([string]$pipes -ceq $case.Expected) `
                     "Incorrect Doom pipes for input=$($case.InputRedirected), output=$($case.OutputRedirected): '$pipes'"
             }
+            $upgrade = $ast.Find({
+                param($node)
+                $node -is [System.Management.Automation.Language.IfStatementAst] -and
+                $node.Extent.Text.StartsWith('if ($Command -eq ''upgrade''')
+            }, $true)
+            Assert-True ($null -ne $upgrade) 'Explicit Doom upgrade flow not found'
+            foreach ($case in @(
+                @{ Name = 'unchanged'; Runs = 2; Calls = 'upgrade|upgrade -p|upgrade|upgrade -p' },
+                @{ Name = 'core-update'; Runs = 2; Calls = 'upgrade|upgrade|upgrade -p' },
+                @{ Name = 'detached'; Runs = 2; Calls = 'upgrade -p|upgrade -p' },
+                @{ Name = 'dirty'; Runs = 1; Calls = ''; Fails = $true },
+                @{ Name = 'git-error'; Runs = 1; Calls = ''; Fails = $true },
+                @{ Name = 'upgrade-error'; Runs = 1; Calls = 'upgrade'; Fails = $true },
+                @{ Name = 'package-error'; Runs = 1; Calls = 'upgrade|upgrade -p'; Fails = $true }
+            )) {
+                & {
+                    $state = @{ Revision = 'before'; Calls = [Collections.Generic.List[string]]::new() }
+                    function git {
+                        $global:LASTEXITCODE = 0
+                        if ($args -contains 'status') {
+                            if ($case.Name -eq 'dirty') { ' M bin/doom' }
+                            if ($case.Name -eq 'git-error') { $global:LASTEXITCODE = 128 }
+                        } elseif ($args -contains 'symbolic-ref') {
+                            if ($case.Name -eq 'detached') { $global:LASTEXITCODE = 1 } else { 'master' }
+                        } elseif ($args -contains 'rev-parse') {
+                            $state.Revision
+                        } else { throw "Unexpected Git operation: $args" }
+                    }
+                    function doom {
+                        $state.Calls.Add(($args -join ' '))
+                        if ($case.Name -eq 'upgrade-error' -or
+                            ($case.Name -eq 'package-error' -and $args -contains '-p')) {
+                            throw 'Fixture update failure'
+                        }
+                        if ($case.Name -eq 'core-update') { $state.Revision = 'after' }
+                    }
+                    $Command = 'upgrade'
+                    $doomArguments = @()
+                    $DoomDirectory = 'C:\DoomFixture'
+                    $failure = $null
+                    try {
+                        foreach ($run in 1..$case.Runs) { & ([scriptblock]::Create($upgrade.Extent.Text)) }
+                    } catch { $failure = $_ }
+                    Assert-True (($null -ne $failure) -eq [bool]$case.Fails) `
+                        "Unexpected explicit Doom upgrade result for $($case.Name): $failure"
+                    if ($case.Fails) {
+                        Assert-True ($failure.ToString() -match 'refusing to discard|Could not inspect Doom source|Fixture update failure') `
+                            "Unexpected Doom failure: $failure"
+                    }
+                    Assert-True (($state.Calls -join '|') -ceq $case.Calls) `
+                        "Wrong explicit Doom update sequence for $($case.Name): $($state.Calls -join '|')"
+                }
+                Write-Host "PASS: explicit Doom upgrades $($case.Name)"
+            }
         }
         if ($scriptPath -like '*setup-doom.ps1') {
-            $setup = $ast.Find({
+            Assert-True ($ast.Extent.Text -notmatch 'Add-Content') 'Setup must not append to the public config'
+            $syncStart = $ast.EndBlock.Statements | Where-Object { $_.Extent.Text.StartsWith('$doomLocal =') }
+            $syncEnd = $ast.EndBlock.Statements | Where-Object { $_.Extent.Text.StartsWith('$plantumlSource =') }
+            $syncSource = ($ast.EndBlock.Statements | Where-Object {
+                $_.Extent.StartOffset -ge $syncStart.Extent.StartOffset -and
+                $_.Extent.StartOffset -lt $syncEnd.Extent.StartOffset
+            } | ForEach-Object { $_.Extent.Text }) -join "`n"
+            $setupCommand = $ast.Find({
                 param($node)
-                $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-                $node.Left.Extent.Text -eq '$scriptBlock'
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                $node.Name -eq 'Invoke-DoomSetupCommand'
             }, $true)
-            $setupText = $setup.Right.Expression.Value
-            $setupErrors = $null
-            $setupAst = [System.Management.Automation.Language.Parser]::ParseInput(
-                $setupText, [ref]$tokens, [ref]$setupErrors)
-            Assert-True ($setupErrors.Count -eq 0) 'Embedded Doom setup must parse'
-            Assert-True ($setupText -notmatch 'Add-Content') 'Setup must not append to the public config'
+            foreach ($case in @('unchanged', 'config', 'packages', 'core', 'missing-output', 'corrupt-output', 'sync-failure')) {
+                & {
+                    $temporary = Join-Path ([IO.Path]::GetTempPath()) "dotfiles-doom-sync-$([guid]::NewGuid().ToString('N'))"
+                    $previousHome = $env:HOME
+                    $previousLocal = $env:LOCALAPPDATA
+                    $fixtureState = @{ Revision = 'before'; Fails = $false; Calls = [Collections.Generic.List[string]]::new() }
+                    function git {
+                        $global:LASTEXITCODE = 0
+                        Assert-True ($args -contains 'rev-parse') 'Install must not fetch or upgrade Doom'
+                        $fixtureState.Revision
+                    }
+                    function Test-DoomSetupInvoker {
+                        param([string]$Command, [string]$DoomDirectory, [string]$EmacsExecutable, [switch]$Force)
+                        Assert-True ($DoomDirectory -eq $doomDir -and $Force -and -not $EmacsExecutable) `
+                            'Doom setup must use the runtime-selecting wrapper with its expected arguments'
+                        Assert-True ($Command -in @('install', 'sync') -and $args.Count -eq 0) `
+                            'Installation must never request Doom upgrades, unpinning or forced rebuilds'
+                        $fixtureState.Calls.Add($Command)
+                        if ($fixtureState.Fails) { throw 'Fixture sync failure' }
+                        [void][IO.Directory]::CreateDirectory((Split-Path $generated -Parent))
+                        [void][IO.Directory]::CreateDirectory((Join-Path $doomDir '.local\straight\repos'))
+                        [IO.File]::WriteAllText($generated, 'generated profile')
+                    }
+                    try {
+                        $env:HOME = $temporary
+                        $env:LOCALAPPDATA = $temporary
+                        $doomDir = Join-Path $temporary '.config\emacs'
+                        $configDirectory = Join-Path $temporary '.config\doom'
+                        [void][IO.Directory]::CreateDirectory($configDirectory)
+                        [IO.File]::WriteAllText((Join-Path $configDirectory 'init.el'), 'initial')
+                        [IO.File]::WriteAllText((Join-Path $configDirectory 'packages.el'), 'initial')
+                        $generated = Join-Path $doomDir '.local\etc\@\init.d\05-doom.init.el'
+                        $doomSetupInvoker = 'Test-DoomSetupInvoker'
+                        $installStateHelper = Join-Path $root 'install-state.ps1'
+                        $emacsExe = 'C:\EmacsFixture\emacs.exe'
+                        . ([scriptblock]::Create($setupCommand.Extent.Text))
+                        & ([scriptblock]::Create($syncSource))
+                        $receipt = Join-Path $temporary 'dotfiles\install-state\doom-sync.json'
+                        $saved = [IO.File]::ReadAllText($receipt)
+                        switch ($case) {
+                            'config' { [IO.File]::WriteAllText((Join-Path $configDirectory 'init.el'), 'changed') }
+                            'packages' { [IO.File]::WriteAllText((Join-Path $configDirectory 'packages.el'), 'changed') }
+                            'core' { $fixtureState.Revision = 'after' }
+                            'missing-output' { Remove-Item -LiteralPath $generated }
+                            'corrupt-output' { [IO.File]::WriteAllText($generated, 'corrupted') }
+                            'sync-failure' {
+                                [IO.File]::WriteAllText((Join-Path $configDirectory 'packages.el'), 'changed')
+                                $fixtureState.Fails = $true
+                            }
+                        }
+                        $failure = $null
+                        try { & ([scriptblock]::Create($syncSource)) } catch { $failure = $_ }
+                        Assert-True (($null -ne $failure) -eq ($case -eq 'sync-failure')) `
+                            "Unexpected Doom reconciliation failure for ${case}: $failure"
+                        if ($failure) {
+                            Assert-True ($failure.ToString() -match 'Fixture sync failure' -and
+                                [IO.File]::ReadAllText($receipt) -ceq $saved) 'Failed sync changed its success receipt'
+                        }
+                        $expected = if ($case -eq 'unchanged') { 'install|sync' } else { 'install|sync|sync' }
+                        Assert-True (($fixtureState.Calls -join '|') -ceq $expected) `
+                            "Wrong Doom reconciliation sequence for ${case}: $($fixtureState.Calls -join '|')"
+                    } finally {
+                        $env:HOME = $previousHome
+                        $env:LOCALAPPDATA = $previousLocal
+                        Remove-Item -LiteralPath $temporary -Recurse -Force
+                    }
+                }
+                Write-Host "PASS: change-tracked Doom installation $case"
+            }
             foreach ($exitCode in @(0, 1, 254)) {
                 & {
                     function Test-Emacs {
@@ -347,15 +506,27 @@ try {
             & {
                 . ([scriptblock]::Create($packages.Extent.Text))
                 $calls = [System.Collections.Generic.List[string]]::new()
+                function Test-DotfilesPrerequisite($Id) {
+                    if ($Id -eq 'Microsoft.DotNet.SDK.10') { return $calls.Contains($Id) }
+                    return $true
+                }
                 function winget {
                     if ($args -match '^Python\.') {
                         throw 'Python provisioning belongs to the dedicated official-runtime bootstrap'
                     }
+                    $id = $args[$args.IndexOf('--id') + 1]
+                    $mode = if ($id -eq 'Microsoft.DotNet.SDK.10') { '--force' } else { '--no-upgrade' }
+                    Assert-True ($args -contains $mode) 'An unusable SDK must reinstall despite stale registration; other packages must not force reinstall'
+                    Assert-True ($args -contains '--architecture') 'WinGet must select an explicit architecture'
+                    Assert-True ($args[$args.IndexOf('--architecture') + 1] -eq
+                        (Get-DotfilesWingetArchitecture -Id $id -WarningAction SilentlyContinue)) `
+                        "Incorrect WinGet architecture for $id"
                     $calls.Add($args[$args.IndexOf('--id') + 1])
                     $global:LASTEXITCODE = 0
                 }
                 & ([scriptblock]::Create($loop.Extent.Text))
                 Assert-True ($calls -notcontains 'astral-sh.uv') 'uv belongs to the dedicated official-runtime bootstrap'
+                Assert-True ($calls -notcontains 'UniversalCtags.Ctags') 'Ctags is optional, not a Windows prerequisite'
             }
             Assert-True ($ast.Extent.Text -match 'install-python-runtime\.ps1"\s+-AllowDownloads') `
                 'Prerequisites must call the official Python/uv bootstrap'
@@ -369,6 +540,195 @@ try {
                 }
             }
         }
+    }
+    foreach ($forwardPath in @((Join-Path $root '..\install.ps1'), (Join-Path $root 'install-prerequisites.ps1'))) {
+        $forwardAst = [System.Management.Automation.Language.Parser]::ParseFile($forwardPath, [ref]$tokens, [ref]$errors)
+        $childName = if ([IO.Path]::GetFileName($forwardPath) -eq 'install.ps1') {
+            'install-prerequisites.ps1'
+        } else { 'install-python-tools.ps1' }
+        $forwarder = $forwardAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.CommandElements[0].Extent.Text.Contains($childName)
+        }, $true)
+        Assert-True ($null -ne $forwarder) "Installer forwarder missing: $childName"
+        & {
+            $scriptsDir = Join-Path ([IO.Path]::GetTempPath()) "dotfiles-forward-$([guid]::NewGuid().ToString('N'))"
+            [void][IO.Directory]::CreateDirectory($scriptsDir)
+            try {
+                [IO.File]::WriteAllText((Join-Path $scriptsDir $childName), @'
+param([switch]$AllowPyrightDownloads, [string]$PyrightVersion, [switch]$AllowRuffDownloads,
+      [string]$RuffVersion, [string]$GnuplotVersion, [switch]$AllowGnuplotElevation)
+[pscustomobject]@{ DownloadPyright = [bool]$AllowPyrightDownloads; Pyright = $PyrightVersion;
+                  Ruff = [bool]$AllowRuffDownloads; RuffVersion = $RuffVersion;
+                  Gnuplot = [bool]$AllowGnuplotElevation; GnuplotVersion = $GnuplotVersion }
+'@)
+                $binding = [scriptblock]::Create($forwardAst.ParamBlock.Extent.Text + "`n" +
+                    $forwarder.Extent.Text.Replace('$PSScriptRoot', '$scriptsDir'))
+                if ([IO.Path]::GetFileName($forwardPath) -eq 'install.ps1') {
+                    $result = & $binding
+                    Assert-True ($result.DownloadPyright -and $result.Ruff -and $result.Gnuplot -and
+                        -not $result.Pyright -and -not $result.GnuplotVersion) `
+                        'Normal installation must enable baseline provisioning without requiring version arguments.'
+                    $result = & $binding -AllowPyrightDownloads:$false -AllowRuffDownloads:$false -AllowGnuplotElevation:$false
+                    Assert-True (-not $result.DownloadPyright -and -not $result.Ruff -and -not $result.Gnuplot) `
+                        'Explicit download/elevation opt-outs must override installer defaults.'
+                    $result = & $binding -AllowUvDownloads:$false
+                    Assert-True (-not $result.DownloadPyright -and $result.Ruff -and $result.Gnuplot) `
+                        'The legacy uv switch must retain its Pyright-only opt-out behavior.'
+                }
+                foreach ($pyrightConsent in @($false, $true)) {
+                    $AllowPyrightDownloads = $pyrightConsent
+                    $AllowRuffDownloads = -not $pyrightConsent
+                    $PyrightVersion = '1.1.414'
+                    $RuffVersion = '0.17.6'
+                    $GnuplotVersion = $null
+                    $AllowGnuplotElevation = $false
+                    $result = & ([scriptblock]::Create($forwarder.Extent.Text.Replace('$PSScriptRoot', '$scriptsDir')))
+                    Assert-True ($result.DownloadPyright -eq $pyrightConsent -and $result.Pyright -eq $PyrightVersion -and
+                        $result.Ruff -eq (-not $pyrightConsent) -and $result.RuffVersion -eq $RuffVersion) `
+                        'The single installer must forward exact pins and independent download consent.'
+                }
+            } finally { Remove-Item -LiteralPath $scriptsDir -Recurse -Force }
+        }
+        Write-Host "PASS: download consent and version forwarding to $childName"
+    }
+    & {
+        $prerequisiteAst = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $root 'install-prerequisites.ps1'), [ref]$tokens, [ref]$errors)
+        $gnuplot = $prerequisiteAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.CommandElements[0].Extent.Text.Contains('install-gnuplot.ps1')
+        }, $true)
+        $scriptsDir = Join-Path ([IO.Path]::GetTempPath()) "dotfiles-gnuplot-forward-$([guid]::NewGuid().ToString('N'))"
+        [void][IO.Directory]::CreateDirectory($scriptsDir)
+        try {
+            [IO.File]::WriteAllText((Join-Path $scriptsDir 'install-gnuplot.ps1'),
+                'param([string]$Version, [switch]$AllowElevation); [pscustomobject]@{ Version = $Version; Elevation = [bool]$AllowElevation }')
+            foreach ($AllowGnuplotElevation in @($false, $true)) {
+                $GnuplotVersion = '6.0 patchlevel 4'
+                $result = & ([scriptblock]::Create($gnuplot.Extent.Text.Replace('$PSScriptRoot', '$scriptsDir')))
+                Assert-True ($result.Elevation -eq $AllowGnuplotElevation -and $result.Version -eq $GnuplotVersion) `
+                    'Gnuplot must preserve the elevation opt-out and optional version override.'
+            }
+        } finally { Remove-Item -LiteralPath $scriptsDir -Recurse -Force }
+        Write-Host 'PASS: Gnuplot elevation and version forwarding'
+    }
+    foreach ($missing in @($false, $true)) {
+        & {
+            $wingetPackages = @('example.present', 'example.missing')
+            $packageCalls = [Collections.Generic.List[string]]::new()
+            function Test-DotfilesPrerequisite($Id) { -not ($missing -and $Id -eq 'example.missing') }
+            function winget { $packageCalls.Add(($args -join ' ')); $global:LASTEXITCODE = 0 }
+            & ([scriptblock]::Create($loop.Extent.Text))
+            Assert-True ($packageCalls.Count -eq [int]$missing) 'WinGet must only run for missing prerequisites.'
+        }
+    }
+    Write-Host 'PASS: unchanged prerequisites do not invoke WinGet'
+
+    foreach ($case in @('working-sdk', 'missing-sdk', 'incomplete-sdk')) {
+        & {
+            $wingetPackages = @('Microsoft.DotNet.SDK.10')
+            $sdkState = @{ Present = $case -eq 'working-sdk'; Calls = 0 }
+            function Test-DotfilesPrerequisite { $sdkState.Present }
+            function winget {
+                Assert-True ($args -contains '--force' -and $args -notcontains '--no-upgrade') `
+                    'An absent native SDK must not be skipped because of stale bundle registration.'
+                $sdkState.Calls++
+                $sdkState.Present = $case -eq 'missing-sdk'
+                $global:LASTEXITCODE = 0
+            }
+            $failure = $null
+            try { & ([scriptblock]::Create($loop.Extent.Text)) } catch { $failure = $_ }
+            Assert-True (($null -ne $failure) -eq ($case -eq 'incomplete-sdk')) `
+                'WinGet success without a usable native SDK must fail installation.'
+            Assert-True ($sdkState.Calls -eq [int]($case -ne 'working-sdk')) 'Working native SDKs must not be reinstalled.'
+            Write-Host "PASS: SDK registration reconciliation $case"
+        }
+    }
+
+    $bash = if ($IsWindows) {
+        Join-Path (Split-Path (Split-Path (Get-Command git -ErrorAction Stop).Source)) 'bin\bash.exe'
+    } else { (Get-Command bash -ErrorAction Stop).Source }
+    $unixSource = [IO.File]::ReadAllText((Join-Path $root '..\install.sh'))
+    $pythonSetup = [regex]::Match($unixSource, '(?s)# --- Python Tooling.*?(?=# --- Editor Setup ---)').Value
+    Assert-True ([bool]$pythonSetup) 'Unix Python setup block not found'
+    foreach ($case in @('existing', 'fresh', 'pinned', 'opt-out', 'ruff-opt-out', 'pyright-opt-out', 'broken', 'install-failure', 'ruff-install-failure')) {
+        $harness = @'
+set -euo pipefail
+fixture_case="$1"
+ALLOW_UV_DOWNLOADS=true
+ALLOW_PYRIGHT_DOWNLOADS=true
+PYRIGHT_VERSION=''
+RUFF_VERSION=''
+[[ "$fixture_case" != opt-out ]] || ALLOW_UV_DOWNLOADS=false
+[[ "$fixture_case" != opt-out && "$fixture_case" != pyright-opt-out ]] || ALLOW_PYRIGHT_DOWNLOADS=false
+[[ "$fixture_case" != ruff-opt-out ]] || ALLOW_UV_DOWNLOADS=false
+if [[ "$fixture_case" == pinned ]]; then
+    PYRIGHT_VERSION=1.1.414
+    RUFF_VERSION=0.17.6
+fi
+command() {
+    if [[ "$1" == -v && ( "$2" == pyright || "$2" == ruff ) ]]; then
+        [[ "$fixture_case" == existing || "$fixture_case" == broken ]]
+    else
+        builtin command "$@"
+    fi
+}
+brew() { [[ "$*" == 'install uv' ]]; }
+pyright() { if [[ "$fixture_case" == broken ]]; then return 7; fi; echo 'pyright fixture'; }
+ruff() { echo 'ruff fixture'; }
+npm() {
+    [[ "$1 $2" == 'install --global' ]] || return 99
+    echo "npm:$3"
+    if [[ "$fixture_case" == install-failure ]]; then return 9; fi
+}
+uv() {
+    case "$1 $2" in
+        'tool dir') echo /tmp/dotfiles-uv-fixture ;;
+        'tool install')
+            [[ "$3" == ruff || "$3" == ruff==* ]] || return 99
+            echo "uv:$3"
+            if [[ "$fixture_case" == ruff-install-failure ]]; then return 9; fi
+            ;;
+        'tool uninstall') ;;
+        *) echo "Unexpected uv arguments: $*" >&2; return 99 ;;
+    esac
+}
+
+'@
+        $output = @(& $bash -c ($harness + "`n" + $pythonSetup) -- $case 2>&1)
+        $expectedExit = switch -Wildcard ($case) { '*opt-out' { 1 }; 'broken' { 7 }; '*install-failure' { 9 }; default { 0 } }
+        Assert-True ($LASTEXITCODE -eq $expectedExit) "Unix $case exit: $LASTEXITCODE : $output"
+        $installs = @($output | Where-Object { "$_" -match '^(npm|uv):' })
+        $expected = switch ($case) {
+            'fresh' { 'npm:pyright'; 'uv:ruff' }
+            'pinned' { 'npm:pyright@1.1.414'; 'uv:ruff==0.17.6' }
+            'ruff-opt-out' { 'npm:pyright' }
+            'install-failure' { 'npm:pyright' }
+            'ruff-install-failure' { 'npm:pyright'; 'uv:ruff' }
+        }
+        Assert-True (($installs -join '|') -ceq ($expected -join '|')) "Unexpected Unix downloads for ${case}: $output"
+        Write-Host "PASS: Unix Python tool provisioning $case"
+    }
+    $helpOutput = @(& $bash -c $unixSource -- --help 2>&1)
+    Assert-True ($LASTEXITCODE -eq 0 -and ($helpOutput -join "`n") -match '--no-pyright-downloads') 'Unix installer help failed'
+    $unixOptions = [regex]::Match($unixSource, '(?s)\A.*?(?=# --- Bootstrapper Mode ---)').Value
+    Assert-True ([bool]$unixOptions) 'Unix installer option parser not found'
+    foreach ($case in @(
+        @{ Arguments = @(); Expected = 'true|true' },
+        @{ Arguments = @('--no-pyright-downloads'); Expected = 'false|true' },
+        @{ Arguments = @('--no-uv-downloads'); Expected = 'false|false' }
+    )) {
+        $arguments = $case.Arguments
+        $output = @(& $bash -c ($unixOptions + "`n" + 'printf ''%s|%s'' "$ALLOW_PYRIGHT_DOWNLOADS" "$ALLOW_UV_DOWNLOADS"') -- @arguments 2>&1)
+        Assert-True ($LASTEXITCODE -eq 0 -and ($output -join '') -ceq $case.Expected) `
+            'Unix download flags must retain independent Pyright control and the legacy combined opt-out.'
+    }
+    foreach ($arguments in @(@('--pyright-version'), @('--ruff-version', 'latest'))) {
+        $output = @(& $bash -c $unixSource -- @arguments 2>&1)
+        Assert-True ($LASTEXITCODE -eq 2 -and ($output -join "`n") -match 'major.minor.patch') 'Invalid Unix version override was not rejected before installation'
     }
     Write-Host 'PASS: script parsing and WinGet exit handling'
 } finally {

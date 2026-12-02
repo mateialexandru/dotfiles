@@ -30,11 +30,21 @@ which is the correct outcome, not an obstacle.
 Windows provisioning clarification: uv still owns project environments, but
 global Pyright/Ruff may come from an existing approved package-manager install.
 The Windows installer verifies and preserves those tools instead of forcing a
-reinstall through uv. Missing global tools fail explicitly unless their helper
-is given download consent and an exact version. New Windows Ruff installations
-delegate to WinGet's `astral-sh.ruff` package (catalog pin 0.17.2), without a
+reinstall through uv. The full Windows installer enables missing-tool downloads
+by default, with independent `-AllowPyrightDownloads:$false` and
+`-AllowRuffDownloads:$false` opt-outs. Standalone helpers still require their
+download flag. Missing Pyright uses the official npm package on every platform,
+with the configured registry and existing Node runtime, rather than the
+community-maintained Python wrapper. An exact `-PyrightVersion` (Windows) or
+`--pyright-version` (Unix) override is optional; existing working installations,
+including uv tools, are not migrated or upgraded. Windows retains
+`-AllowUvDownloads` as an alias for `-AllowPyrightDownloads`. The Unix installer
+offers `--no-pyright-downloads`; its existing `--no-uv-downloads` still requires
+both Python editor tools beforehand for compatibility. Ruff remains a uv tool on
+Unix, with an optional `--ruff-version`. New Windows Ruff installations
+delegate to WinGet's `astral-sh.ruff` package (catalog pin 0.17.6), without a
 local artifact downloader, hash manifest or PyPI fallback.
-`-AllowRuffDownloads` is separate from Pyright's `-AllowUvDownloads`.
+Ruff's WinGet permission remains separate from Pyright's npm permission.
 Working Ruff installations from other approved managers are still preserved.
 Organizational approval of the distribution must be established separately;
 download flags do not permit bypassing a network/security block. uv retains

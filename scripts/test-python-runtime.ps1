@@ -5,6 +5,7 @@
 [CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\windows-architecture.ps1"
 $tokens = $null
 $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile(
@@ -123,6 +124,11 @@ if ($args[0] -eq 'install') {
                 $id = $call[$call.IndexOf('--id') + 1]
                 if (($id -eq '9NQ7512CXL7T' -and $source -ne 'msstore') -or
                     ($id -eq 'astral-sh.uv' -and $source -ne 'winget')) { throw 'Wrong authoritative catalog.' }
+                if ($source -eq 'winget' -and
+                    ($call -notcontains '--architecture' -or
+                     $call[$call.IndexOf('--architecture') + 1] -ne (Get-DotfilesWindowsArchitecture))) {
+                    throw 'uv must explicitly select the native architecture.'
+                }
             }
             foreach ($call in $state.managerCalls) {
                 if ($call[0] -eq 'install') {

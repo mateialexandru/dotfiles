@@ -53,6 +53,11 @@ integration, and unintended migration of legacy Pester assertion syntax.
 - csharp-ls (razzmatazz) is community-maintained, active, but third-party
 
 **Installation:** `scripts\install-roslyn-lsp.ps1` (downloads NuGet package, extracts to `%LOCALAPPDATA%\roslyn-lsp\`)
+The Windows bootstrap selects the native .NET 10 LTS SDK; existing SDKs and
+runtimes remain installed for older projects.
+Use the OS-native `win-arm64` or `win-x64` package. Preserve an existing matching
+server; replacing a mismatched installation requires explicit `-Reinstall`,
+with the old server retained until the native download and layout checks pass.
 
 **Launch:** `dotnet Microsoft.CodeAnalysis.LanguageServer.dll --stdio` (eglot launches directly, stdio transport)
 
@@ -113,14 +118,19 @@ Previously used `csharp-ls` (razzmatazz/csharp-language-server) which was chosen
 
 ### 4. Code Navigation: Native xref + Universal CTags
 
-**Choice:** Built-in `xref` with Universal CTags (no packages)
+**Choice:** LSP-backed navigation through built-in `xref`, with optional TAGS files.
+
+Windows clarification (2026-12-01): Ctags is not a prerequisite or a doctor check.
+The enabled language modules use LSP, and no Ctags module or automatic TAGS
+generation is enabled. Retain the shared Ctags configuration for opt-in usage;
+existing TAGS files can still be consumed by Emacs without a Ctags executable.
 
 **Rationale:**
 - **Zero dependencies** - xref is built into Emacs since v25
 - **40+ years battle-tested** - TAGS format is the Emacs standard since the 1980s
 - `M-.` (jump to definition), `M-,` (go back), `M-?` (find references) work natively
 - Single TAGS file at project root covers all languages
-- ctags included with LLVM (already installed)
+- Universal Ctags is a separate, optional tool for generating TAGS files.
 
 #### Journey & Alternatives Considered
 
@@ -144,7 +154,7 @@ Previously used `csharp-ls` (razzmatazz/csharp-language-server) which was chosen
 
 **Attempt 3: Native xref + Universal Ctags (accepted)**
 - Zero packages - just Emacs built-ins + ctags
-- ctags already installed (comes with LLVM)
+- Ctags must be installed separately when opting into TAGS generation.
 - Required some Doom-specific configuration (see below)
 
 #### Doom Emacs Integration Challenges

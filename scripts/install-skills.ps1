@@ -16,7 +16,9 @@ function Set-DotfilesSkillEnvironment {
             throw 'DOOM_DOTFILES_DIR is missing or stale. Run scripts\install-skills.ps1, then open a new terminal.'
         }
     } elseif ($PSCmdlet.ShouldProcess('Current-user environment', "Set DOOM_DOTFILES_DIR to $Root")) {
-        [Environment]::SetEnvironmentVariable('DOOM_DOTFILES_DIR', $Root, 'User')
+        if ($current -cne $Root) {
+            [Environment]::SetEnvironmentVariable('DOOM_DOTFILES_DIR', $Root, 'User')
+        }
         $env:DOOM_DOTFILES_DIR = $Root
     }
 }
@@ -50,7 +52,8 @@ function Install-DotfilesSkillSet {
                     (Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
                     throw "Installed skill is missing or stale: $target. Review local edits, then run scripts\install-skills.ps1 -Force."
                 }
-            } elseif (-not (Test-Path -LiteralPath $target) -or $Force) {
+            } elseif (-not (Test-Path -LiteralPath $target) -or
+                ($Force -and (Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash)) {
                 New-Item -ItemType Directory -Path (Split-Path $target -Parent) -Force | Out-Null
                 Copy-Item -LiteralPath $source -Destination $target -Force
             }

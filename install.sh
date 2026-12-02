@@ -8,18 +8,43 @@ TARGET_DIR="$HOME/Source/dotfiles"
 REPO_URL="https://github.com/mateialexandru/dotfiles"
 ORIGINAL_ARGS=("$@")
 INSTALL_LLM=true
+ALLOW_UV_DOWNLOADS=true
+ALLOW_PYRIGHT_DOWNLOADS=true
+PYRIGHT_VERSION=''
+RUFF_VERSION=''
 
 usage() {
 	cat <<'EOF'
-Usage: install.sh [--skip-llm]
+Usage: install.sh [--skip-llm] [--no-pyright-downloads] [--no-uv-downloads] [--pyright-version VERSION] [--ruff-version VERSION]
 
   --skip-llm  Install LM Studio later; skip local inference setup.
+  --no-pyright-downloads  Require Pyright to be provisioned beforehand.
+  --no-uv-downloads  Require both Python editor tools beforehand (also disables npm Pyright).
+  --pyright-version VERSION  Pin a missing Pyright installation (major.minor.patch).
+  --ruff-version VERSION     Pin a missing Ruff installation (major.minor.patch).
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--skip-llm) INSTALL_LLM=false ;;
+	--no-pyright-downloads) ALLOW_PYRIGHT_DOWNLOADS=false ;;
+	--no-uv-downloads)
+		ALLOW_UV_DOWNLOADS=false
+		ALLOW_PYRIGHT_DOWNLOADS=false
+		;;
+	--pyright-version | --ruff-version)
+		if [[ $# -lt 2 || ! "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+			echo "$1 requires a major.minor.patch version." >&2
+			exit 2
+		fi
+		if [[ "$1" == --pyright-version ]]; then
+			PYRIGHT_VERSION="$2"
+		else
+			RUFF_VERSION="$2"
+		fi
+		shift
+		;;
 	-h | --help)
 		usage
 		exit 0
@@ -217,7 +242,7 @@ if ! $INSTALL_LLM; then
 elif [[ "$OSTYPE" == "darwin"* ]]; then
 	bash "$DOTFILES_DIR/scripts/install-llm-mac.sh"
 else
-    echo "Local LLM: install LM Studio from https://lmstudio.ai (no linuxbrew formula)."
+	echo "Local LLM: install LM Studio from https://lmstudio.ai (no linuxbrew formula)."
 fi
 
 # Global NPM Packages (AI & Language Servers)
@@ -257,13 +282,37 @@ ln -sf "$(brew --prefix)/bin/dockerfmt" "$(brew --prefix)/bin/dockfmt"
 echo "Installing TLA+ tools..."
 bash "$DOTFILES_DIR/scripts/install-tlaplus.sh"
 
-# --- Python Tooling (uv owns interpreters/venvs; ruff + pyright are global) ---
+# --- Python Tooling (npm owns Pyright; uv owns environments and global Ruff) ---
 # Per-project tools (pytest, mypy, ...) come from the project's own .venv and are
 # invoked with `uv run'. See docs/decisions/015-python-uv.md.
 echo "Installing uv and Python editor tools..."
 brew install uv
+UV_TOOL_BIN="$(uv tool dir --bin)"
+export PATH="$UV_TOOL_BIN:$PATH"
 for pkg in pyright ruff; do
-	uv tool install --force "$pkg"
+	if command -v "$pkg" >/dev/null 2>&1; then
+		"$pkg" --version
+		echo "Already satisfied: $pkg (not upgrading)."
+		continue
+	fi
+	if [[ "$pkg" == pyright ]]; then
+		if ! $ALLOW_PYRIGHT_DOWNLOADS; then
+			echo "Pyright is missing and npm downloads are disabled; provision it before installing." >&2
+			exit 1
+		fi
+		package=pyright
+		[[ -z "$PYRIGHT_VERSION" ]] || package="pyright@$PYRIGHT_VERSION"
+		npm install --global "$package"
+	else
+		if ! $ALLOW_UV_DOWNLOADS; then
+			echo "Ruff is missing and uv downloads are disabled; provision it before installing." >&2
+			exit 1
+		fi
+		package=ruff
+		[[ -z "$RUFF_VERSION" ]] || package="ruff==$RUFF_VERSION"
+		uv tool install "$package"
+	fi
+	"$pkg" --version
 done
 for pkg in black isort pyflakes pytest; do
 	uv tool uninstall "$pkg" >/dev/null 2>&1 || true

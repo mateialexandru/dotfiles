@@ -5,16 +5,18 @@
 param(
     [string]$GnuplotVersion,
     [switch]$AllowGnuplotElevation,
+    [Alias('AllowUvDownloads')]
+    [switch]$AllowPyrightDownloads,
+    [string]$PyrightVersion,
     [switch]$AllowRuffDownloads,
     [string]$RuffVersion
 )
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\emacs-paths.ps1"
+. "$PSScriptRoot\windows-architecture.ps1"
+. "$PSScriptRoot\install-state.ps1"
 $env:PATH = Get-DotfilesProcessPath
-if ($GnuplotVersion -and -not $AllowGnuplotElevation) {
-    throw 'An explicit Gnuplot install requires -AllowGnuplotElevation; its package uses machine scope.'
-}
 
 Write-Host "Installing development prerequisites..." -ForegroundColor Cyan
 
@@ -22,7 +24,7 @@ Write-Host "Installing development prerequisites..." -ForegroundColor Cyan
 $wingetPackages = @(
     # Build / dev tools
     "OpenJS.NodeJS.LTS",
-    "Microsoft.DotNet.SDK.8",
+    "Microsoft.DotNet.SDK.10",
     "Microsoft.OpenJDK.21",
     "Kitware.CMake",
     "Rustlang.Rustup",
@@ -33,7 +35,6 @@ $wingetPackages = @(
     "junegunn.fzf",
     "ajeetdsouza.zoxide",
     "jqlang.jq",
-    "UniversalCtags.Ctags",
     "LLVM.LLVM",
     # Clipboard image extraction for Doom's Org +dragndrop integration
     "ImageMagick.ImageMagick",
@@ -47,23 +48,31 @@ $wingetPackages = @(
 )
 
 foreach ($pkg in $wingetPackages) {
-    Write-Host "  Installing $pkg..." -ForegroundColor Yellow
-    winget install --id $pkg -e --source winget --no-upgrade --accept-source-agreements --accept-package-agreements
+    if (Test-DotfilesPrerequisite -Id $pkg) {
+        Write-Host "Already satisfied: $pkg (not reinstalling)." -ForegroundColor Gray
+        continue
+    }
+    $architecture = Get-DotfilesWingetArchitecture -Id $pkg
+    # SDK bundle registration can survive an incomplete installation.
+    $installMode = if ($pkg -eq 'Microsoft.DotNet.SDK.10') { '--force' } else { '--no-upgrade' }
+    Write-Host "  Installing $pkg ($architecture)..." -ForegroundColor Yellow
+    winget install --id $pkg -e --source winget --architecture $architecture `
+        $installMode --accept-source-agreements --accept-package-agreements
     # WinGet reports no applicable upgrade / already installed as nonzero exits.
     if ($LASTEXITCODE -notin @(0, -1978335189, -1978335135)) {
         throw "WinGet failed or was cancelled for $pkg (exit $LASTEXITCODE)."
     }
+    if ($pkg -eq 'Microsoft.DotNet.SDK.10' -and -not (Test-DotfilesPrerequisite -Id $pkg)) {
+        throw 'WinGet returned without a usable native .NET 10 SDK. Inspect the installer result before continuing.'
+    }
 }
 
+$env:PATH = Get-DotfilesProcessPath
 & "$PSScriptRoot\install-python-runtime.ps1" -AllowDownloads
 
 & "$PSScriptRoot\build-emacs-windows.ps1"
 
-if ($GnuplotVersion) {
-    & "$PSScriptRoot\install-gnuplot.ps1" -Version $GnuplotVersion -AllowElevation
-} else {
-    Write-Host 'Skipped: optional Gnuplot installation (no version/elevation approval supplied).'
-}
+& "$PSScriptRoot\install-gnuplot.ps1" -Version $GnuplotVersion -AllowElevation:$AllowGnuplotElevation
 
 # PlantUML (Java JAR - not on winget)
 $plantumlDir = Join-Path $env:LOCALAPPDATA "plantuml"
@@ -166,12 +175,21 @@ $userPath = [Environment]::GetEnvironmentVariable("PATH", "User")
 $env:PATH = "$machinePath;$userPath"
 
 # Python and Rust tools required by the enabled shared Doom modules.
-& "$PSScriptRoot\install-python-tools.ps1" -AllowRuffDownloads:$AllowRuffDownloads `
+& "$PSScriptRoot\install-python-tools.ps1" -AllowPyrightDownloads:$AllowPyrightDownloads `
+    -PyrightVersion $PyrightVersion -AllowRuffDownloads:$AllowRuffDownloads `
     -RuffVersion $RuffVersion
-rustup default stable
-if ($LASTEXITCODE -ne 0) { throw 'Could not select the stable Rust toolchain.' }
-rustup component add rust-analyzer
-if ($LASTEXITCODE -ne 0) { throw 'Could not install rust-analyzer.' }
+$defaultToolchain = & rustup default
+if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the default Rust toolchain.' }
+if ("$defaultToolchain" -notmatch '^stable(?:-|\s|$)') {
+    rustup default stable
+    if ($LASTEXITCODE -ne 0) { throw 'Could not select the stable Rust toolchain.' }
+}
+$components = @(& rustup component list --installed --toolchain stable)
+if ($LASTEXITCODE -ne 0) { throw 'Could not inspect stable Rust components.' }
+if (-not @($components -match '^rust-analyzer(?:-|$)').Count) {
+    rustup component add rust-analyzer --toolchain stable
+    if ($LASTEXITCODE -ne 0) { throw 'Could not install rust-analyzer.' }
+}
 
 # Verification
 Write-Host "`nVerifying installations..." -ForegroundColor Cyan
@@ -183,7 +201,6 @@ $tools = @{
     "shellcheck" = "shellcheck --version"
     "shfmt" = "shfmt --version"
     "dot" = "dot -V"
-    "ctags" = "ctags --version"
     "dotnet" = "dotnet --version"
     "node" = "node --version"
     "npm" = "npm --version"
@@ -214,11 +231,6 @@ foreach ($tool in $tools.Keys) {
     if ($tool -eq 'emacs') {
         Invoke-DotfilesEmacs -Arguments @('--version')
         Write-Host '  OK: selected Emacs runtime' -ForegroundColor Green
-        continue
-    }
-    if ($tool -eq 'gnuplot' -and -not $GnuplotVersion -and
-        -not (Get-Command gnuplot -ErrorAction SilentlyContinue)) {
-        Write-Host '  SKIPPED: gnuplot (optional)' -ForegroundColor Gray
         continue
     }
     $found = Get-Command $tool -ErrorAction SilentlyContinue
