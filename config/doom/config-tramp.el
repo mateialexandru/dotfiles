@@ -20,6 +20,18 @@
         tramp-copy-size-limit (* 1024 1024)        ; inline up to 1MB, out-of-band above
         tramp-verbose 1))
 
+(after! tramp-sh
+  ;; Let OpenSSH fail fast even when Emacs is waiting on the subprocess.
+  (let* ((method (assoc "ssh" tramp-methods))
+         (login-args (assq 'tramp-login-args (cdr method))))
+    (setf (cadr login-args)
+          (cons '("-o" "ConnectTimeout=2")
+                (cl-remove-if (lambda (args)
+                                (and (equal (car args) "-o")
+                                     (string-prefix-p "ConnectTimeout=" (cadr args))))
+                              (cadr login-args))))
+    (setf (alist-get 'tramp-connection-timeout (cdr method)) '(2))))
+
 ;; Run remote subprocesses directly and async (the old `tramp-direct-async-process'
 ;; connection property is deprecated; set it via a connection-local profile).
 ;; This is the big win for compile/magit/projectile over TRAMP.

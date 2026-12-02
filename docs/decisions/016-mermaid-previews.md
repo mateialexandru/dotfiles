@@ -32,10 +32,11 @@ reliably.
 - Keep source visible by default for unsurprising editing and diagnostics, with
   `SPC m v` as an explicit pristine-view toggle in both Org and Markdown. The
   Org toggle folds Mermaid blocks only.
-- Fit previews to 90% of the narrowest window displaying the buffer, center
-  them, and refit after window-state changes. Org uses its native
-  `org-image-max-width` and `org-image-align`; Markdown rescales only the display
-  spec, retaining the full-resolution cached PNG.
+- Center previews and refit after window-state changes. Org SVGs and Markdown
+  Mermaid previews use the same 95% of the narrowest visible graphical
+  window's text area. Markdown fits the cached PNG up to 1,600 pixels or its
+  native width. Resizing updates the display spec while keeping the cached
+  PNG at full resolution.
 
 ## Consequences
 

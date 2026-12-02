@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-05-25
-**Revised:** 2026-09-15
+**Revised:** 2026-12-01
 
 ## Context
 
@@ -49,10 +49,13 @@ Settings follow Core Dumped's *Making TRAMP go Brrrr* (2025-06):
 
 ### Lane 2 — run things: Ghostel → persistent tmux (`config/doom/config-remote.el`)
 
-- `my/remote-tmux` picks a tailnet host, then a tmux session, and opens Ghostel
-  with `ssh -t HOST 'tmux new-session -A -s SESSION'`. `ghostel-exec` passes the
-  local argv without a shell and the session name is quoted for OpenSSH's remote
-  shell. `tmux new -A` is the idempotent attach-or-create pattern: the session is
+- `my/remote-tmux` picks a tailnet host and checks for tmux. If it is missing,
+  an optional Ghostel terminal installs it through a supported remote package
+  manager, keeping any sudo prompt visible. After verifying `tmux -V`, Emacs
+  copies the shared config and offers existing sessions as completion candidates;
+  a new name creates a session. `ghostel-exec` passes the local SSH arguments
+  without a shell and the session name is quoted for OpenSSH's remote shell.
+  `tmux new -A` is the idempotent attach-or-create pattern: the session is
   created once and reattached forever.
 - **tmux is the durable layer** (lives on the host, survives disconnect/sleep,
   owns scrollback); the **Ghostel buffer is disposable transport** — kill it, lose
@@ -69,15 +72,16 @@ Ghostel ssh for every present and future tailnet host.
 ### tmux config provisioning
 
 `config/doom/remote/tmux.conf` (mouse, 50k history, vi copy-mode) is copied onto a host
-via `my/remote-provision-tmux` (TRAMP `copy-file`). The first time a host is used
-for a remote terminal we offer to install it and persist the answer
-(`remote-seen-hosts.el` in the Doom cache) so the prompt appears once.
+via `my/remote-provision-tmux` (TRAMP `copy-file`). When tmux already exists,
+the first connection offers to install the config and persists the answer
+(`remote-seen-hosts.el` in the Doom cache) so the prompt appears once. After a
+new tmux installation, Emacs copies the config automatically.
 
 ## Consequences
 
-- `SPC o x t` → persistent remote terminal; `SPC o x f` → remote dired;
-  `SPC o x p` → (re)install tmux.conf. All keyed off a live tailnet picker.
-  (`SPC o x`; `o r`/`o R` are Doom's REPL bindings.)
+- `SPC o h t` → persistent remote terminal; `SPC o h f` → remote dired.
+  Both use a live tailnet picker. `M-x my/remote-provision-tmux` manually
+  reinstalls tmux.conf when needed.
 - Editing remote files is snappy after the first connect; long-running remote
   work survives any client disconnect.
 - The ssh block is fragile only to the tailnet domain changing; re-running

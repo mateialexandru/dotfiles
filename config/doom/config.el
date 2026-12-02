@@ -534,29 +534,14 @@ Only Mermaid blocks are folded; other Org source blocks are left alone."
         (my/md-mermaid-live-apply-theme)
         (md-mermaid-live-restart)))))
 
-(defun my/mermaid-preview-window-width (buffer)
-  "Return a comfortable preview width in pixels for BUFFER's windows.
-Use the narrowest displayed window so one overlay fits everywhere BUFFER is
-shown.  Leave a small margin for a centered, page-like presentation."
-  (let ((widths
-         (mapcar (lambda (window) (window-body-width window t))
-                 (get-buffer-window-list buffer nil t))))
-    (if widths
-        (max 100 (floor (* 0.9 (apply #'min widths))))
-      md-mermaid-live-width)))
-
 (defun my/md-mermaid-live-apply-fitted-image (ov file sig)
   "Attach FILE to OV, fitted and centered, and record SIG.
 This replaces `md-mermaid-live--apply-image', whose fixed 1400-pixel display
 is cropped in split windows.  The cached PNG remains full resolution."
   (when (and (overlay-buffer ov) (file-exists-p file))
-    (let* ((width (my/mermaid-preview-window-width (overlay-buffer ov)))
-           (image (create-image file nil nil :max-width width))
-           (center (propertize
-                    " " 'display
-                    `(space :align-to (- center (0.5 . ,image)))))
-           (display (propertize " " 'display image)))
-      (overlay-put ov 'after-string (concat "\n" center display "\n"))
+    (let ((window (my/image-preview-window (overlay-buffer ov))))
+      (my/mermaid-fit-preview ov file (if window (window-body-width window t)
+                                       md-mermaid-live-width))
       (overlay-put ov 'md-mermaid-sig sig)
       (overlay-put ov 'md-mermaid-file file)
       (overlay-put ov 'md-mermaid-job nil)
@@ -566,40 +551,6 @@ is cropped in split windows.  The cached PNG remains full resolution."
       (overlay-put ov 'md-mermaid-attempt nil)
       (md-mermaid-live--cache-put sig file)
       t)))
-
-(defvar my/mermaid-preview-refit-timer nil
-  "Idle timer used to coalesce Mermaid preview resize events.")
-
-(defun my/mermaid-refit-previews ()
-  "Refit visible Markdown and Org previews after window geometry changes."
-  (setq my/mermaid-preview-refit-timer nil)
-  (dolist (buffer (buffer-list))
-    (with-current-buffer buffer
-      (cond
-       ((bound-and-true-p md-mermaid-live-mode)
-        (dolist (ov md-mermaid-live--overlays)
-          (when-let* ((file (overlay-get ov 'md-mermaid-file))
-                      (sig (overlay-get ov 'md-mermaid-sig)))
-            (my/md-mermaid-live-apply-fitted-image ov file sig))))
-       ((and (derived-mode-p 'org-mode)
-             (get-buffer-window-list buffer nil t))
-        ;; Org calculates proportional image width from the selected window.
-        ;; Select the narrowest window temporarily so the overlay fits every
-        ;; place this buffer is displayed; `with-selected-window' restores it.
-        (let ((window
-               (car (sort (get-buffer-window-list buffer nil t)
-                          (lambda (a b)
-                            (< (window-body-width a t)
-                               (window-body-width b t)))))))
-          (with-selected-window window
-            (org-redisplay-inline-images))))))))
-
-(defun my/mermaid-schedule-preview-refit (&optional _frame)
-  "Schedule one preview refit after window resizing settles."
-  (when (timerp my/mermaid-preview-refit-timer)
-    (cancel-timer my/mermaid-preview-refit-timer))
-  (setq my/mermaid-preview-refit-timer
-        (run-with-idle-timer 0.2 nil #'my/mermaid-refit-previews)))
 
 (use-package! md-mermaid
   :commands (md-mermaid-render-current md-mermaid-transient)
@@ -633,12 +584,9 @@ is cropped in split windows.  The cached PNG remains full resolution."
 
 (add-hook 'markdown-mode-hook #'my/md-mermaid-live-maybe-enable)
 (add-hook 'doom-load-theme-hook #'my/md-mermaid-live-refresh-theme)
-(add-hook 'window-size-change-functions #'my/mermaid-schedule-preview-refit)
-(add-hook 'window-state-change-functions #'my/mermaid-schedule-preview-refit)
 
 (after! org
-  (setq org-image-max-width 0.9
-        org-image-align 'center)
+  (setq org-image-align 'center)
   (map! :map org-mode-map
         :localleader
         :desc "Render Mermaid block" "M" #'my/org-mermaid-execute
@@ -657,6 +605,8 @@ is cropped in split windows.  The cached PNG remains full resolution."
 ;; Show inline images on org file open (drawings, exported SVGs, screenshots).
 ;; Refresh a changed image with `C-c C-x C-v' / `org-redisplay-inline-images'.
 (setq org-startup-with-inline-images t)
+
+(load! "config-org-images")
 
 ;; Native Org link previews for [[yt:VIDEO-ID][title]] links.
 (load! "config-org-yt")
@@ -952,6 +902,9 @@ Renames the .excalidraw source and both SVG exports."
 
 ;; Unified toggle menu (references vars from modules above)
 (load! "config-toggles")
+
+;; Discoverable inventory for personal prefixes and dashboard reminders
+(load! "config-keymap")
 
 ;;; drag-stuff — move lines/regions with M-up / M-down
 (use-package! drag-stuff

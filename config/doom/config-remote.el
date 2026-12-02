@@ -169,27 +169,74 @@ Unlike `+ghostel/toggle', this always creates a new terminal buffer."
   ;; A non-numeric argument is Ghostel's documented "new instance" form.
   (ghostel t))
 
+(defun my/remote--tmux-status (host)
+  "Return `available', `missing', or `unreachable' for tmux on HOST."
+  (if-let* ((ssh (executable-find "ssh")))
+      (condition-case nil
+          (pcase (call-process ssh nil nil nil
+                               "-o" "BatchMode=yes"
+                               "-o" "ConnectTimeout=5"
+                               host
+                               (concat "command -v tmux >/dev/null 2>&1 && "
+                                       "tmux -V >/dev/null 2>&1 || exit 10"))
+            (0 'available)
+            (10 'missing)
+            (_ 'unreachable))
+        (file-error 'unreachable))
+    'unreachable))
+
+(defun my/remote--tmux-install-command ()
+  "Return a remote shell command that installs tmux."
+  (concat
+   "set -e; export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH; "
+   "if ! command -v tmux >/dev/null 2>&1; then "
+   "if command -v brew >/dev/null 2>&1; then brew install tmux; "
+   "elif [ -x /opt/homebrew/bin/brew ]; then /opt/homebrew/bin/brew install tmux; "
+   "else "
+   "if [ \"$(id -u)\" -eq 0 ]; then SUDO=; "
+   "elif command -v sudo >/dev/null 2>&1; then SUDO=sudo; "
+   "else echo 'Installing tmux requires root or sudo.' >&2; exit 126; fi; "
+   "if command -v apt-get >/dev/null 2>&1; then "
+   "$SUDO apt-get update && $SUDO apt-get install -y tmux; "
+   "elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y tmux; "
+   "elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y tmux; "
+   "elif command -v pacman >/dev/null 2>&1; then "
+   "$SUDO pacman -Sy --needed --noconfirm tmux; "
+   "elif command -v zypper >/dev/null 2>&1; then "
+   "$SUDO zypper --non-interactive install tmux; "
+   "elif command -v apk >/dev/null 2>&1; then $SUDO apk add tmux; "
+   "elif command -v pkg >/dev/null 2>&1; then $SUDO pkg install -y tmux; "
+   "else echo 'No supported package manager found; install tmux manually.' >&2; "
+   "exit 127; fi; fi; fi; "
+   "tmux -V; printf '\\nTmux provisioning complete.\\n'"))
+
 ;;;###autoload
 (defun my/remote--sessions (host)
   "Best-effort list of existing tmux session names on HOST."
   (ignore-errors
     (with-temp-buffer
       (when (zerop (call-process "ssh" nil t nil "-o" "BatchMode=yes" host
-                                 "tmux" "list-sessions" "-F" "#{session_name}"))
-        (split-string (buffer-string) "\n" t)))))
+                                 "tmux list-sessions -F '#{session_name}'"))
+        (split-string (buffer-string) "\n" t "[[:space:]]+")))))
 
-;;;###autoload
-(defun my/remote-tmux (host session)
-  "Open Ghostel attached to (or creating) tmux SESSION on HOST.
-Uses `tmux new-session -A' so the same session is reattached every time.
-Offers to install the shared tmux.conf the first time HOST is seen."
-  (interactive
-   (let ((host (my/remote-pick-host)))
-     (list host
-           (completing-read "tmux session: " (my/remote--sessions host)
-                            nil nil nil nil "main"))))
+(defun my/remote--read-tmux-session (host)
+  "Read an existing or new tmux session name for HOST."
+  (let* ((sessions (my/remote--sessions host))
+         (session
+          (string-trim
+           (completing-read "tmux session (existing or new): "
+                            sessions nil nil nil nil
+                            (or (car sessions) "main")))))
+    (when (string-empty-p session)
+      (user-error "A tmux session name is required"))
+    session))
+
+(defvar-local my/remote--tmux-provision-host nil
+  "Host being provisioned in the current Ghostel buffer.")
+
+(defun my/remote--open-tmux (host session &optional reuse-buffer)
+  "Attach to SESSION on HOST, optionally reusing dead REUSE-BUFFER."
   (require 'ghostel)
-  (my/remote--maybe-offer-provision host)
   (let* ((name (format "*tmux %s:%s*" host session))
          (existing (get-buffer name))
          (live (and existing
@@ -198,19 +245,37 @@ Offers to install the shared tmux.conf the first time HOST is seen."
                            (bound-and-true-p ghostel--process)
                            (process-live-p ghostel--process))))))
     (if live
-        (pop-to-buffer existing)
-      (let* ((buffer (if (and existing
+        (progn
+          (when (and (buffer-live-p reuse-buffer)
+                     (not (eq reuse-buffer existing)))
+            (kill-buffer reuse-buffer))
+          (pop-to-buffer existing))
+      (when (and reuse-buffer existing (not (eq reuse-buffer existing)))
+        (kill-buffer existing))
+      (let* ((buffer (or reuse-buffer
+                         (and existing
                               (with-current-buffer existing
-                                (derived-mode-p 'ghostel-mode)))
-                         existing
-                       (generate-new-buffer name)))
-             ;; OpenSSH joins remote command arguments through a shell. Quote
-             ;; the user-selected session name explicitly; the local ssh
-             ;; invocation itself still bypasses a shell via `ghostel-exec'.
+                                (and (derived-mode-p 'ghostel-mode) existing)))
+                         (generate-new-buffer name)))
+             ;; Remote hosts may not have Ghostty's terminfo entry. tmux exits
+             ;; immediately on an unknown TERM, so use the ubiquitous fallback.
              (remote-command
-              (format "exec tmux new-session -A -s %s"
-                      (shell-quote-argument session))))
+              (format
+               (concat "export TERM=xterm-256color; "
+                       "tmux new-session -A -s %s; status=$?; "
+                       "if [ \"$status\" -ne 0 ]; then "
+                       "printf '\\nTmux failed (exit %%s). Press Enter to close.\\n' \"$status\"; "
+                       "read _; fi; exit \"$status\"")
+               (shell-quote-argument session))))
+        (when reuse-buffer
+          (with-current-buffer buffer
+            (rename-buffer name t)))
         (pop-to-buffer buffer)
+        (with-current-buffer buffer
+          (remove-hook 'ghostel-exit-functions
+                       #'my/remote--tmux-provision-exit t)
+          (kill-local-variable 'my/remote--tmux-provision-host)
+          (kill-local-variable 'ghostel-kill-buffer-on-exit))
         (ghostel-exec
          buffer "ssh" (list "-t" host remote-command)
          `((kind . remote-tmux)
@@ -218,11 +283,124 @@ Offers to install the shared tmux.conf the first time HOST is seen."
            (session . ,session)
            (command . ("ssh" "-t" ,host ,remote-command))))))))
 
+(defun my/remote--finish-tmux-provision (host buffer)
+  "Verify HOST after provisioning, then choose and open a tmux session."
+  (pcase (my/remote--tmux-status host)
+    ('available
+     (condition-case err
+         (progn
+           (my/remote-provision-tmux host)
+           (message "tmux verified on %s; choose an existing or new session" host)
+           (my/remote--open-tmux host (my/remote--read-tmux-session host) buffer))
+       (error
+        (when (buffer-live-p buffer) (pop-to-buffer buffer))
+        (message "tmux setup on %s needs attention: %s"
+                 host (error-message-string err)))))
+    (status
+     (when (buffer-live-p buffer) (pop-to-buffer buffer))
+     (message "tmux provisioning on %s did not verify (%s); output retained"
+              host status))))
+
+(defun my/remote--tmux-provision-exit (buffer _event)
+  "Continue tmux setup after the provisioning process in BUFFER exits."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (let ((host my/remote--tmux-provision-host))
+        (remove-hook 'ghostel-exit-functions
+                     #'my/remote--tmux-provision-exit t)
+        (setq my/remote--tmux-provision-host nil)
+        (when host
+          (run-at-time 0 nil #'my/remote--finish-tmux-provision host buffer))))))
+
+(defun my/remote--start-tmux-provision (host)
+  "Install tmux interactively on HOST, then continue after verification."
+  (require 'ghostel)
+  (let* ((name (format "*provision tmux %s*" host))
+         (existing (get-buffer name))
+         (live (and existing
+                    (with-current-buffer existing
+                      (and (derived-mode-p 'ghostel-mode)
+                           (bound-and-true-p ghostel--process)
+                           (process-live-p ghostel--process))))))
+    (if live
+        (pop-to-buffer existing)
+      (let ((buffer (or existing (generate-new-buffer name)))
+            (command (my/remote--tmux-install-command)))
+        (pop-to-buffer buffer)
+        (ghostel-exec
+         buffer "ssh" (list "-t" host command)
+         `((kind . remote-tmux-provision)
+           (host . ,host)
+           (command . ("ssh" "-t" ,host ,command))))
+        (with-current-buffer buffer
+          (setq-local ghostel-kill-buffer-on-exit nil
+                      my/remote--tmux-provision-host host)
+          (add-hook 'ghostel-exit-functions
+                    #'my/remote--tmux-provision-exit nil t))
+        (message "Provisioning tmux on %s; complete any sudo prompt here" host)))))
+
+;;;###autoload
+(defun my/remote-shell (host &optional _arg)
+  "Open or revisit a plain SSH session to HOST in a Ghostel buffer.
+The optional _ARG is accepted so this function can also follow an Org link."
+  (interactive (list (my/remote-pick-host)))
+  (require 'ghostel)
+  (let* ((name (format "*ssh %s*" host))
+         (existing (get-buffer name))
+         (live (and existing
+                    (with-current-buffer existing
+                      (and (derived-mode-p 'ghostel-mode)
+                           (bound-and-true-p ghostel--process)
+                           (process-live-p ghostel--process))))))
+    (if live
+        (pop-to-buffer existing)
+      (let ((buffer (if (and existing
+                             (with-current-buffer existing
+                               (derived-mode-p 'ghostel-mode)))
+                        existing
+                      (generate-new-buffer name))))
+        (pop-to-buffer buffer)
+        (ghostel-exec
+         buffer "ssh" (list host)
+         `((kind . remote-shell)
+           (host . ,host)
+           (command . ("ssh" ,host))))))))
+
+;;;###autoload
+(defun my/remote-tmux (host &optional session)
+  "Open a persistent tmux SESSION on HOST.
+If tmux is missing, offer to provision and verify it first. Only after tmux is
+available does the session picker appear; existing sessions are candidates and
+any newly typed name creates a session."
+  (interactive (list (my/remote-pick-host)))
+  (pcase (my/remote--tmux-status host)
+    ('available
+     (my/remote--maybe-offer-provision host)
+     (my/remote--open-tmux host (or session (my/remote--read-tmux-session host))))
+    ('missing
+     (if (y-or-n-p
+          (format "No tmux binary found on %s. Fully provision it? " host))
+         (my/remote--start-tmux-provision host)
+       (user-error "tmux provisioning declined for %s" host)))
+    (_ (user-error "Could not reach %s over SSH" host))))
+
 ;;;###autoload
 (defun my/remote-dired (host)
   "Open dired on HOST's home directory over TRAMP."
   (interactive (list (my/remote-pick-host)))
   (dired (format "/ssh:%s:~" host)))
+
+;; Give Org notes a safe, readable terminal link such as
+;; [[ssh-term:alpha@orion][Connect]].
+(after! org
+  (org-link-set-parameters
+   "ssh-term"
+   :follow #'my/remote-shell
+   :help-echo "Open an SSH session in Ghostel")
+  (org-link-set-parameters
+   "ssh-files"
+   :follow #'my/remote-dired
+   :help-echo "Open the remote home directory over TRAMP"))
 
 ;;; --- Plain dired (dirvish stutters over TRAMP) -----------------------------
 
@@ -249,10 +427,9 @@ Offers to install the shared tmux.conf the first time HOST is seen."
        :desc "New Pi terminal"          "p" #'my/pi-spawn
        :desc "New Pi terminal + prompt"  "P" #'my/pi-spawn-with-prompt
        :desc "New Ghostel terminal"     "T" #'my/ghostel-spawn
-       (:prefix ("x" . "remote")
-        :desc "tmux terminal"        "t" #'my/remote-tmux
-        :desc "Dired / files"        "f" #'my/remote-dired
-        :desc "Provision tmux.conf"  "p" #'my/remote-provision-tmux)))
+       (:prefix ("h" . "host")
+        :desc "Dired / files" "f" #'my/remote-dired
+        :desc "tmux terminal" "t" #'my/remote-tmux)))
 
 (provide 'config-remote)
 ;;; config-remote.el ends here

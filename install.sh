@@ -166,6 +166,10 @@ export PATH="/usr/local/opt/sqlite/bin:$PATH"
 brew install nushell fzf zoxide gh git ripgrep fd jq universal-ctags poppler pandoc grip gnuplot shellcheck rust rust-analyzer \
 	lua-language-server wordnet shfmt graphviz dockerfmt clang-format
 
+# Client only: Compose and Doom's Docker dashboard can target remote engines
+# without installing Docker Desktop or a local daemon. See ADR-025.
+bash "$DOTFILES_DIR/scripts/install-docker-cli.sh"
+
 # Platform clipboard backend for Doom's Org +dragndrop integration.
 if [[ "$OSTYPE" == "darwin"* ]]; then
 	brew install pngpaste
@@ -222,6 +226,9 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
 	# lives in scripts/install-scrim-captee-mac.sh (it needs Scrim installed first);
 	# here we just ensure the tool is present. See docs/decisions/010-safari-org-capture.md.
 	brew install duti
+	# Preview does not claim SVG files, and Chrome (installed for the Excalidraw
+	# PWA) otherwise wins LaunchServices' fallback. Keep the native viewer Safari.
+	duti -s com.apple.Safari .svg viewer
 else
 	if ! command -v emacs &>/dev/null; then
 		echo "Installing Emacs..."
