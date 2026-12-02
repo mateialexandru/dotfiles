@@ -93,12 +93,13 @@ Return nil when no matching document is installed so Doom can try its next
 (after! c-ts-mode
   (map! :map c++-ts-mode-map :n "K" #'devdocs-lookup))
 
-(map! :leader
-      (:prefix ("h" . "help")
-       (:prefix ("d" . "DevDocs")
-        :desc "Lookup"  "l" #'devdocs-lookup
-        :desc "Install" "i" #'devdocs-install
-        :desc "Update"  "u" #'devdocs-update-all
-        :desc "Browse"  "b" #'devdocs-peruse)))
+(defvar my/devdocs-help-map (make-sparse-keymap "DevDocs")
+  "DevDocs commands under Doom's existing help map.")
+(define-key my/devdocs-help-map (kbd "l") '("Lookup" . devdocs-lookup))
+(define-key my/devdocs-help-map (kbd "i") '("Install" . devdocs-install))
+(define-key my/devdocs-help-map (kbd "u") '("Update" . devdocs-update-all))
+(define-key my/devdocs-help-map (kbd "b") '("Browse" . devdocs-peruse))
+;; Keep Doom's SPC h d commands; D is an unused slot in that prefix.
+(define-key help-map (kbd "d D") (cons "DevDocs" my/devdocs-help-map))
 
 ;;; config-devdocs.el ends here

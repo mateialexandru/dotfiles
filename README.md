@@ -750,9 +750,9 @@ is populated from live Tailscale status rather than a static inventory.
 
 ## Personal Doom keymap refresher
 
-`SPC h k` opens a compact inventory of the custom command groups from the public
+`SPC h d k` opens a compact inventory of the custom command groups from the public
 configuration and active private layers. Doom's dashboard repeats the highest-value
-prefixes—hosts (`SPC o h`), LLMs (`SPC o l`), DevDocs (`SPC h d`), and the toggle
+prefixes—hosts (`SPC o h`), LLMs (`SPC o l`), DevDocs (`SPC h d D`), and the toggle
 menu (`SPC t t`)—as a lightweight memory aid. Press any prefix and pause to see
 its current commands through Which-Key.
 

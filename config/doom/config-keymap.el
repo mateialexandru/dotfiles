@@ -24,9 +24,9 @@
      ("SPC t f / F" "Reuse / choose a font preset")
      ("SPC t r" "Switch Org-roam context"))
     ("Help"
-     ("SPC h d l" "Look up DevDocs")
-     ("SPC h d i/u/b" "Install / update / browse DevDocs")
-     ("SPC h k" "Show this refresher"))
+     ("SPC h d D l" "Look up DevDocs")
+     ("SPC h d D i/u/b" "Install / update / browse DevDocs")
+     ("SPC h d k" "Show this refresher"))
     ("Mode-local (SPC m)"
      ("Org: m / D" "Org-roam / diagrams")
      ("Org, Markdown: M / v" "Render Mermaid / pristine view")
@@ -72,15 +72,15 @@
       'follow-link t
       'face '+dashboard-menu-title
       'help-echo "Open the personal keymap refresher")
-     (insert "  " (propertize "SPC h k" 'face '+dashboard-menu-desc))
+     (insert "  " (propertize "SPC h d k" 'face '+dashboard-menu-desc))
      (buffer-string))
    (propertize
-    "SPC o h  hosts    SPC o l  LLM    SPC h d  DevDocs    SPC t t  toggles"
+    "SPC o h  hosts    SPC o l  LLM    SPC h d D  DevDocs    SPC t t  toggles"
     'face '+dashboard-loaded)))
 
-(map! :leader
-      (:prefix ("h" . "help")
-       :desc "Personal keymap" "k" #'my/keymap-refresher))
+;; Extend Doom's help map without replacing its default SPC h bindings.
+(define-key help-map (kbd "d k") '("Personal keymap" . my/keymap-refresher))
+(map! :leader :desc "help" "h" help-map)
 
 ;; Insert the hint immediately after Doom's normal short menu while preserving
 ;; any other dashboard widgets a profile may have installed.
