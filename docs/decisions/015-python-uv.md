@@ -61,6 +61,11 @@ an external browser. EWW does not run page JavaScript. Keep the stock fallback
 compiler list empty and `+grip` disabled. Windows and Linux retain the earlier
 disabled-preview policy.
 
+[Doom modules PR #110](https://github.com/doomemacs/modules/pull/110) tracks
+the upstream doctor fix for an intentionally empty compiler list. After it is
+merged and included in this repo's Doom version, recheck the Windows/Linux
+doctor output and update the README note.
+
 Both uv and uvx must be at least 0.13.4; a working
 but vulnerable version is not considered satisfied. A stale standard local
 copy can be retired with rollback only if a patched WinGet copy already exists.

@@ -339,7 +339,9 @@ source, and EWW does not execute JavaScript. Doom's `+grip` flag stays off.
 On Windows and Linux, browser preview and the stock HTML compiler remain
 disabled; ordinary Markdown editing is unchanged. Doctor reports the missing
 compiler there as an intentional warning. There is no dotfiles-owned renderer
-or HTTP server.
+or HTTP server. Track [Doom modules PR #110](https://github.com/doomemacs/modules/pull/110);
+once it lands in the Doom version used here, recheck `sys doom doctor` and
+remove the expected-warning note.
 
 On Windows, local builds use standard Emacs compilation because the pinned
 Ghostel compilation backend requires `/bin/sh` and Unix PTYs. The workaround
