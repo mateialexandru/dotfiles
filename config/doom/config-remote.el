@@ -91,43 +91,49 @@ Reads `tailscale status --json' and collects `Self' plus every online peer."
 
 ;;; --- Entry points ---------------------------------------------------------
 
+(defvar my/project-agent-command '("pi")
+  "Program and initial arguments for project sessions in Ghostel.")
+(defvar my/project-agent-name "Pi"
+  "Display name of the project agent selected by a private layer.")
+(defvar my/project-agent-prompt-flag "--"
+  "Argument preceding the selected agent's initial prompt.")
+
 ;;;###autoload
 (defun my/pi-spawn (&optional directory session-name prompt)
-  "Open a fresh Pi session in a new Ghostel buffer.
+  "Open a fresh project-agent session in a new Ghostel buffer.
 The session starts in DIRECTORY, defaulting to the current buffer's
-`default-directory'.  SESSION-NAME is passed to Pi as its display name;
+`default-directory'.  SESSION-NAME is passed as the agent's display name;
 when omitted, it is derived from the directory name.  PROMPT, when non-empty,
-is submitted as Pi's initial prompt.
+is submitted as the agent's initial prompt.
 
 Interactively, `C-c P' in a Ghostel buffer uses the current directory and
 starts an empty session immediately; `C-c C-P' prompts for an initial
 instruction.  With a prefix argument it also prompts when invoked through
-`M-x'.  This is deliberately a narrow launcher: it starts
-`pi' with the existing layered configuration, rather than accepting an
-arbitrary command.
+`M-x'.  Private layers select `my/project-agent-command'; the public
+default remains Pi with its existing layered configuration.
 
-The child process is independent of the current Pi session; no conversation
+The child process is independent of the current session; no conversation
 history is copied."
   (interactive
    (list default-directory nil
          (when current-prefix-arg
-           (read-string "Initial Pi prompt (optional): "))))
+           (read-string (format "Initial %s prompt (optional): " my/project-agent-name)))))
   (require 'ghostel)
   (let* ((directory (file-name-as-directory
                      (expand-file-name (or directory default-directory))))
          (_ (unless (file-directory-p directory)
-              (user-error "Pi working directory does not exist: %s" directory)))
+              (user-error "Agent working directory does not exist: %s" directory)))
          (project-name (file-name-nondirectory
                         (directory-file-name directory)))
          (session-name (or (and (stringp session-name)
                                 (unless (string-empty-p session-name)
                                   session-name))
-                           (format "Pi · %s" project-name)))
-         (buffer-name (format "*pi %s*" project-name))
-         (args (append (list "--name" session-name)
+                           (format "%s · %s" my/project-agent-name project-name)))
+         (buffer-name (format "*%s %s*" (downcase my/project-agent-name) project-name))
+         (args (append (cdr my/project-agent-command) (list "--name" session-name)
                        (when (and (stringp prompt)
                                   (not (string-empty-p prompt)))
-                         (list "--" prompt))))
+                         (list my/project-agent-prompt-flag prompt))))
          (buffer (generate-new-buffer buffer-name)))
     ;; Ghostel buffers may be displayed in dedicated windows.  Use an explicit
     ;; popup action rather than `pop-to-buffer': the latter can leave the new
@@ -140,25 +146,25 @@ history is copied."
                    '((display-buffer-pop-up-window)
                      (inhibit-same-window . t)))))
       (unless (window-live-p window)
-        (user-error "Could not display the new Pi Ghostel buffer"))
+        (user-error "Could not display the new agent Ghostel buffer"))
       (select-window window)
       (with-current-buffer buffer
         (ghostel-exec
-         buffer "pi" args
-         `((kind . pi)
+         buffer (car my/project-agent-command) args
+         `((kind . ,(intern (downcase my/project-agent-name)))
            (directory . ,directory)
            (session-name . ,session-name)
-           (command . ("pi" ,@args))))))
+           (command . (,(car my/project-agent-command) ,@args))))))
     buffer))
 
 ;;;###autoload
 (defun my/pi-spawn-with-prompt ()
-  "Open a fresh Pi session after prompting for its initial instruction.
+  "Open a fresh project-agent session after prompting for its initial instruction.
 This is the prompted companion to `my/pi-spawn' for Ghostel's `C-c C-P'
 binding."
   (interactive)
   (my/pi-spawn default-directory nil
-               (read-string "Initial Pi prompt (optional): ")))
+               (read-string (format "Initial %s prompt (optional): " my/project-agent-name))))
 
 ;;;###autoload
 (defun my/ghostel-spawn ()
@@ -424,8 +430,8 @@ any newly typed name creates a session."
 
 (map! :leader
       (:prefix "o"
-       :desc "New Pi terminal"          "p" #'my/pi-spawn
-       :desc "New Pi terminal + prompt"  "P" #'my/pi-spawn-with-prompt
+       :desc "New agent terminal"          "p" #'my/pi-spawn
+       :desc "New agent terminal + prompt"  "P" #'my/pi-spawn-with-prompt
        :desc "New Ghostel terminal"     "T" #'my/ghostel-spawn
        (:prefix ("h" . "host")
         :desc "Dired / files" "f" #'my/remote-dired

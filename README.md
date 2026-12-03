@@ -698,6 +698,11 @@ stay in `~/.pi/agent/` and are never stored here.
 Pi has no tool sandbox: an approved `bash` or PowerShell tool call runs with the user's
 permissions. Project-local configuration therefore uses the `ask` trust policy.
 
+`SPC o p` opens the project agent in Ghostel (`SPC o P` adds an initial prompt).
+Pi is the default. Private Doom layers may select another CLI through
+`my/project-agent-command`, `my/project-agent-name`, and
+`my/project-agent-prompt-flag`, without changing the terminal `pi` command.
+
 ## Repository worktrees
 
 `hack` lazily indexes existing repositories beneath `~/Source` and creates isolated task

@@ -12,7 +12,7 @@
     ("Terminals and tools"
      ("SPC o t / T" "Toggle / create Ghostel terminal")
      ("SPC o D" "Docker dashboard for the active context")
-     ("SPC o p / P" "New Pi session / Pi session with prompt")
+     ("SPC o p / P" "New agent session / agent session with prompt")
      ("SPC o l" "LLM and gptel commands")
      ("C-c l" "LLM map without the leader"))
     ("Projects"
