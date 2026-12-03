@@ -75,7 +75,7 @@ if [[ -x "$DOOM" ]]; then
     if grep -q 'module was moved' /tmp/sys-doctor.log; then
       fail "doom doctor" "stale module name — run \`sys doom doctor\`"
     elif [[ -z "$warns" || "$warns" == 0 ]]; then pass "doom doctor" "clean"
-    else info "doom doctor" "$warns known optional warnings (Symbola, Zig compile fallback, pipenv/nose — \`sys doom doctor\` for detail)"; fi
+    else info "doom doctor" "$warns counted warnings; run \`sys doom doctor\` for details"; fi
   else fail "doom doctor" "errors — see /tmp/sys-doctor.log or run \`sys doom doctor\`"; fi
 else fail "doom doctor" "doom binary missing at $DOOM — run \`sys install\`"; fi
 

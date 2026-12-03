@@ -19,7 +19,7 @@ Usage: install.sh [--skip-llm] [--no-pyright-downloads] [--no-uv-downloads] [--p
 
   --skip-llm  Install LM Studio later; skip local inference setup.
   --no-pyright-downloads  Require Pyright to be provisioned beforehand.
-  --no-uv-downloads  Require both Python editor tools beforehand (also disables npm Pyright).
+  --no-uv-downloads  Require both Python editor tools beforehand and skip optional Pipenv/nose installs (also disables npm Pyright).
   --pyright-version VERSION  Pin a missing Pyright installation (major.minor.patch).
   --ruff-version VERSION     Pin a missing Ruff installation (major.minor.patch).
 EOF
@@ -162,7 +162,7 @@ step "Core packages, tools, Java, and fonts (Homebrew)"
 brew install node dotnet cmake ninja llvm devcontainer libtool sqlite
 if [[ "$OSTYPE" == "darwin"* ]]; then
 	# EMuReader's native module builds against Homebrew MuPDF during doom sync.
-	brew install gcc make mupdf
+	brew install gcc make mupdf zig
 fi
 export PATH="/usr/local/opt/sqlite/bin:$PATH"
 
@@ -214,6 +214,9 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
 		font-symbols-only-nerd-font
 	# Libron is released as desktop TTF files, not a Homebrew font cask.
 	bash "$DOTFILES_DIR/scripts/install-libron-macos.sh"
+	# Symbola's current font release is not a Homebrew cask. Use the pinned
+	# redistributable Fedora build for the current user.
+	bash "$DOTFILES_DIR/scripts/install-symbola-macos.sh"
 elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
 	# Userspace install into ~/.local/share/fonts — works on immutable hosts
 	# (Bluefin/rpm-ostree) without root or reboot. Idempotent.
@@ -327,6 +330,26 @@ for pkg in pyright ruff; do
 done
 for pkg in black isort pyflakes pytest; do
 	uv tool uninstall "$pkg" >/dev/null 2>&1 || true
+done
+
+# Doom's default Python module also exposes Pipenv and nose commands. Install
+# working CLI backends without changing the uv-owned project test workflow.
+for tool in pipenv nosetests; do
+	if command -v "$tool" >/dev/null 2>&1 && "$tool" --version >/dev/null 2>&1; then
+		echo "Already satisfied: $tool (not upgrading)."
+		continue
+	fi
+	if ! $ALLOW_UV_DOWNLOADS; then
+		echo "Skipping optional $tool (--no-uv-downloads)."
+		continue
+	fi
+	if [[ "$tool" == pipenv ]]; then
+		uv tool install pipenv
+	else
+		# The original nose package is unmaintained; nose-py3 supplies nosetests.
+		uv tool install nose-py3
+	fi
+	"$tool" --version
 done
 
 # --- Editor Setup ---
