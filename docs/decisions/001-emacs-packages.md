@@ -28,6 +28,13 @@ recreate the dirty-worktree blocker.
   under `:tools lsp -eglot`
 - Richer out of the box (lsp-ui, `lsp-install-server`, workspace configuration per client)
 
+On macOS, preload lsp-mode's client packages during Emacs startup. Its deferred
+first-file timer otherwise performs that synchronous load during the first
+redisplay after opening a Python buffer, causing a multi-second first scroll.
+Start Python LSP during file opening rather than from Doom's zero-delay idle
+timer, so its remaining setup does not interrupt the first scroll. The
+smooth-scroll module remains enabled.
+
 eglot was the original choice here — built into Emacs core since v29, minimal, no external
 dependencies. Trading that for the default path was judged worth it: staying on Doom's
 default is itself a long-term-support argument, since it is the configuration upstream
@@ -256,6 +263,23 @@ In Elisp, set `default-directory` and use relative paths:
 - Dedicated major mode for PowerShell
 - Syntax highlighting, execution support
 - Can integrate with pwsh-ls for LSP if desired
+
+### 7. EPUB reading (2026-12-02)
+
+Use EMuReader on macOS for EPUB rendering through MuPDF, which retains more of
+the book's layout and styling than Nov's HTML-to-text display. Pin its source
+and build its native module during Doom sync. The macOS installer installs GCC,
+GNU Make, and MuPDF before that sync. Limit its automatic file association to
+EPUB, so existing PDF and office-file handlers remain in control.
+Patch the pinned native module at build time to cache only the visible page and
+its immediate neighbors, with the visible page submitted first. Disable
+automatic EPUB reloads and refit after a settled window resize, avoiding a
+full document reload or repeated rendering during frame changes.
+
+Keep Nov available as the reflowable, text-focused fallback and as the default
+EPUB reader on Linux and Windows. Those platforms do not gain EMuReader's
+native dependencies through this decision.
+
 
 ## Consequences
 

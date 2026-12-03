@@ -43,6 +43,17 @@
     (define-key map [mouse-3] #'ignore)
     map))
 
+(defun my/image-create-native-svg-a (create file type data-p &rest properties)
+  "Use native SVG for local FILE even when a caller requests ImageMagick."
+  (apply create file
+         (if (and (eq type 'imagemagick) (not data-p)
+                  (stringp file) (not (file-remote-p file))
+                  (string-match-p "\\.svgz?\\'" (downcase file))
+                  (image-type-available-p 'svg))
+             'svg
+           type)
+         data-p properties))
+
 (defun my/org-image-preview-file-a (preview overlay path link)
   "Fit Org's file PREVIEW in OVERLAY for PATH and LINK."
   (let* ((type (org-element-property :type link))
@@ -203,6 +214,13 @@
              org-startup-with-link-previews (not org-inhibit-startup))
     (setq my/org-image-startup-pending t)))
 
+(defun my/org-image-refresh-after-babel ()
+  "Rebuild native link previews after Babel replaces a result."
+  (when (and (derived-mode-p 'org-mode)
+             (not (bound-and-true-p org-export-current-backend))
+             (not (string-prefix-p " *temp" (buffer-name))))
+    (org-link-preview-region nil t)))
+
 (defun my/org-image-at-mouse (event)
   "Return the local image overlay beneath mouse EVENT."
   (let* ((position (event-start event))
@@ -259,10 +277,21 @@
 
 (with-eval-after-load 'org
   (advice-add #'org-link-preview-file :around #'my/org-image-preview-file-a)
-  (add-hook 'org-mode-hook #'my/org-image-defer-headless-startup))
+  (add-hook 'org-mode-hook #'my/org-image-defer-headless-startup)
+  ;; Doom's older Babel hook uses a second preview path and adds duplicate
+  ;; overlays after the native link-preview refresh.
+  (remove-hook 'org-babel-after-execute-hook
+               #'+org-redisplay-inline-images-in-babel-result-h)
+  (remove-hook 'org-babel-after-execute-hook
+               #'my/org-babel-redisplay-inline-images)
+  (add-hook 'org-babel-after-execute-hook
+            #'my/org-image-refresh-after-babel 100))
 
 (with-eval-after-load 'markdown-mode
   (advice-add #'markdown-display-inline-images :after #'my/markdown-fit-inline-images-a))
+
+(with-eval-after-load 'image
+  (advice-add #'create-image :around #'my/image-create-native-svg-a))
 
 (add-hook 'window-size-change-functions #'my/org-image-schedule-refit)
 (add-hook 'window-state-change-functions #'my/org-image-schedule-refit)

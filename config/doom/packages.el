@@ -82,6 +82,20 @@
 ;; Offline DevDocs viewer; documents are downloaded into Doom's profile data.
 (package! devdocs)
 
+;; Read EPUB ebooks inside Emacs.
+(package! nov)
+
+;; MuPDF-backed EPUB reader on macOS. Keep nov for the text-only fallback.
+;; Include the native module and its sources in Straight's build directory.
+(when (eq system-type 'darwin)
+  (package! emureader
+    :recipe (:type git :host nil
+             :repo "https://codeberg.org/MonadicSheep/emureader.git"
+             :files (:defaults "Makefile" "render" "emureader-dyn.dylib")
+             :pre-build (("sh" "-c" "python3 \"$HOME/.config/doom/patch-emureader-cache.py\"")
+                         ("gmake" "clean")
+                         ("gmake" "module")))
+    :pin "5ea47a599e98bcb341c9182bb501922b69f2f60c"))
 
 ;; Mermaid diagrams — syntax highlighting + org-babel rendering
 (package! mermaid-mode)

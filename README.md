@@ -457,6 +457,32 @@ Offline Windows Ghostel compilation checks:
 Offline uv selection checks:
 `pwsh -NoProfile -File scripts\test-uv-security.ps1`.
 
+## EPUB ebooks in Emacs
+
+On macOS, open an `.epub` file in Doom to read it with EMuReader. It renders
+the book through MuPDF, including its styling and images. In the EPUB reading
+keymap, `SPC` scrolls forward (and advances at the end of a page), `S-SPC`
+scrolls back, and `q` closes the reader. Use `\` for Doom's usual leader
+commands while reading. In Evil normal state, `j`/`k` also scroll, `l`/`h`
+move between pages, and `o` toggles the outline. In the outline, `j`/`k` move
+between entries, `RET` visits one, and `o` or `q` closes it. `W` fits the page
+to the window width; `+`/`-` adjust zoom. EPUB pages refit after a frame resize,
+and the renderer works on the visible page before its immediate neighbors.
+Automatic file reloading is off for EPUBs so rebuilding a book cannot stall
+the reader; use `M-x revert-buffer` to reload an updated file. The macOS
+installer provides GCC, GNU Make, and MuPDF before `doom sync` builds the
+native module. Run
+`doom sync` and restart Emacs after updating Doom packages.
+MuPDF can misrender fixed-width EPUB tables and MathML. For books you build,
+use flexible table cells and SVG math in a reader-specific edition; keep
+Calibre as a visual reference for complex pages.
+
+`nov-mode` remains available with `M-x nov-mode` for a reflowable, text-focused
+view. It is the default EPUB reader on Linux and Windows. In Nov's Evil normal
+state, use `M-j`/`M-k` (or `]]`/`[[`) for chapters and `t` for the table of
+contents. Nov needs `unzip` on `PATH` and Emacs with `libxml2` support.
+
+
 ## In-buffer completion
 
 Emacs 31.1 and newer use Hermit for the completion popup. Use `C-n`/`C-p` to
@@ -821,6 +847,9 @@ use the same raster limit. All previews preserve aspect ratio.
 
 In Org, use `#+ATTR_ORG: :width 600` above an image link to request a specific
 width. The image shrinks in narrow windows to leave room for the margins.
+Changing this line only changes the preview size; rerunning a Babel block
+regenerates its image file and refreshes the preview. For a Babel result, put
+the attribute immediately before `#+RESULTS:` so re-execution preserves it.
 In Markdown, use `SPC m i` to toggle regular inline images.
 
 Previews adapt about 200 ms after resizing a graphical Emacs window or

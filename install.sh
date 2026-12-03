@@ -160,6 +160,10 @@ step "Core packages, tools, Java, and fonts (Homebrew)"
 
 # Core Runtimes & Build Tools
 brew install node dotnet cmake ninja llvm devcontainer libtool sqlite
+if [[ "$OSTYPE" == "darwin"* ]]; then
+	# EMuReader's native module builds against Homebrew MuPDF during doom sync.
+	brew install gcc make mupdf
+fi
 export PATH="/usr/local/opt/sqlite/bin:$PATH"
 
 # Everyday tools & Utilities

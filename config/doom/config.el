@@ -16,6 +16,20 @@
 
 (setq display-line-numbers-type nil)
 
+;; LSP's deferred first-buffer timer otherwise loads all client packages from
+;; redisplay, so the first scroll in a Python file can block for seconds.
+(when IS-MAC
+  (require 'lsp-mode)
+  (lsp--require-packages))
+
+;; Doom starts Python LSP from a zero-delay idle timer, which can run in the
+;; first scroll event. Start it while opening the file instead.
+(after! python
+  (when IS-MAC
+    (dolist (hook '(python-mode-local-vars-hook python-ts-mode-local-vars-hook))
+      (remove-hook hook #'lsp!)
+      (add-hook hook #'lsp 'append))))
+
 ;; Portable defaults plus optional private layers. This runs before Org loads so
 ;; a layer may safely supply its directories and contexts.
 (load! "config-profile")
@@ -361,6 +375,106 @@ The first that exists is opened; the first in the list is what gets created.")
 
 ;; Feature modules
 (load! "config-devdocs")
+
+(defun my/nov-reading-style ()
+  "Give EPUB prose and headings a readable, book-like hierarchy."
+  (when (find-font (font-spec :family "Libron"))
+    (face-remap-add-relative 'shr-text :family "Libron"))
+  (face-remap-add-relative 'shr-h1 :height 1.6)
+  (face-remap-add-relative 'shr-h2 :height 1.3)
+  (setq-local line-spacing 0.15))
+
+(use-package! nov
+  :mode ("\\.epub\\'" . nov-mode)
+  :init
+  ;; Let visual-line-mode reflow EPUB text when the window is resized.
+  (setq nov-text-width t)
+  :hook ((nov-mode . visual-line-mode)
+         (nov-mode . my/nov-reading-style)))
+
+(defvar-local my/emureader-reading-mode nil
+  "Non-nil while EMuReader uses Space for reading instead of Doom's leader.")
+
+(defvar my/emureader-reading-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "SPC") #'emureader-scroll-down-screen-or-next-page)
+    (define-key map (kbd "\\") doom-leader-map)
+    map)
+  "Reading keys with priority over Doom's Evil leader binding.")
+
+(defvar my/emureader-reading-mode-alist
+  `((my/emureader-reading-mode . ,my/emureader-reading-mode-map)))
+
+(add-to-list 'emulation-mode-map-alists 'my/emureader-reading-mode-alist)
+
+(defvar-local my/emureader-resize-timer nil)
+(defvar-local my/emureader-window-width nil)
+
+(defun my/emureader-refit-window (window)
+  "Refit the visible EPUB page after WINDOW finishes changing width."
+  (when (and (window-live-p window)
+             (eq (window-buffer window) (current-buffer)))
+    (let ((width (window-body-width window t)))
+      (unless (equal width my/emureader-window-width)
+        (setq my/emureader-window-width width)
+        (when (timerp my/emureader-resize-timer)
+          (cancel-timer my/emureader-resize-timer))
+        (setq my/emureader-resize-timer
+              (run-with-idle-timer
+               0.25 nil
+               (lambda (buffer win expected-width)
+                 (when (and (buffer-live-p buffer)
+                            (window-live-p win)
+                            (eq (window-buffer win) buffer)
+                            (= (window-body-width win t) expected-width))
+                   (with-selected-window win
+                     (emureader-fit-to-width))))
+               (current-buffer) window width))))))
+
+(defun my/emureader-epub-setup ()
+  "Keep EPUB reading responsive while the book file is rebuilt."
+  (setq-local my/emureader-reading-mode t)
+  ;; EMuReader's automatic revert reloads the whole book when a build changes
+  ;; the file, even during a resize or page turn. Reload manually when wanted.
+  (auto-revert-mode -1)
+  (setq-local my/emureader-window-width (window-body-width nil t))
+  (add-hook 'window-size-change-functions #'my/emureader-refit-window nil t)
+  (add-hook 'kill-buffer-hook
+            (lambda ()
+              (when (timerp my/emureader-resize-timer)
+                (cancel-timer my/emureader-resize-timer)))
+            nil t))
+
+(when IS-MAC
+  (use-package! emureader
+    :defer t
+    :init
+    (setq emureader-default-fit #'emureader-fit-to-width)
+    :hook (emureader-mode . my/emureader-epub-setup))
+  ;; EMuReader's autoloads claim PDFs and office files too. Use it for EPUBs
+  ;; here, leaving Doom's existing handlers for the other formats in place.
+  (setq auto-mode-alist
+        (cl-remove-if (lambda (entry) (eq (cdr entry) 'emureader-mode))
+                      auto-mode-alist))
+  (add-to-list 'auto-mode-alist '("\\.epub\\'" . emureader-mode))
+  (after! emureader
+    (setq auto-mode-alist
+          (cl-remove-if (lambda (entry) (eq (cdr entry) 'emureader-mode))
+                        auto-mode-alist))
+    (add-to-list 'auto-mode-alist '("\\.epub\\'" . emureader-mode))
+    (evil-define-key 'normal emureader-mode-map
+      (kbd "j") #'emureader-scroll-down-or-next-page
+      (kbd "k") #'emureader-scroll-up-or-prev-page
+      (kbd "l") #'emureader-next-page
+      (kbd "h") #'emureader-previous-page
+      (kbd "o") #'emureader-outline-show)
+    (after! emureader-outline
+      (evil-define-key 'normal emureader-outline-mode-map
+        (kbd "j") #'next-line
+        (kbd "k") #'previous-line
+        (kbd "RET") #'emureader-outline-visit-page
+        (kbd "o") #'quit-window
+        (kbd "q") #'quit-window))))
 (load! "config-super-save")
 (load! "config-compile-on-close")
 (load! "config-notify")
@@ -434,11 +548,6 @@ Use FALLBACK when NAME is empty, or an Org UUID when FALLBACK is nil."
   (require 'ob-mermaid)
   (require 'ob-python))
 
-(defun my/org-babel-redisplay-inline-images ()
-  "Refresh inline images after a Babel result changes."
-  (when (derived-mode-p 'org-mode)
-    (org-redisplay-inline-images)))
-
 (defun my/org-mermaid-execute ()
   "Execute the Mermaid source block at point and refresh its inline result."
   (interactive)
@@ -499,8 +608,6 @@ Only Mermaid blocks are folded; other Org source blocks are left alone."
   ;; The mode hook repairs the registration if another package resets the
   ;; language list later in a long-lived daemon session.
   (add-hook 'org-mode-hook #'my/org-babel-language-setup)
-  (add-hook 'org-babel-after-execute-hook
-            #'my/org-babel-redisplay-inline-images)
   (setq org-babel-python-command "python3"))
 
 (defun my/md-mermaid-live-apply-theme ()
