@@ -2,11 +2,13 @@
 param(
     [string]$ProgramsDirectory = [Environment]::GetFolderPath('Programs'),
     [string]$SendToDirectory = [Environment]::GetFolderPath('SendTo'),
+    [string]$TaskbarDirectory = (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'),
     [string]$ClassesRoot = 'HKCU:\Software\Classes'
 )
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\emacs-windows.ps1"
+. "$PSScriptRoot\emacs-desktop.ps1"
 
 if (-not $ProgramsDirectory -or -not $SendToDirectory -or $ClassesRoot -notlike 'HKCU:\*') {
     throw 'Current-user Start menu, Send to, and registry locations are required.'
@@ -16,22 +18,49 @@ $arguments = ConvertTo-DotfilesWindowsCommandLine $configuration.Arguments
 $command = ConvertTo-DotfilesWindowsCommandLine (@($configuration.Target) + $configuration.Arguments)
 $shell = New-Object -ComObject WScript.Shell
 $script:emacsIntegrationChanged = $false
+$shortcutPaths = @()
 foreach ($directory in @($ProgramsDirectory, $SendToDirectory)) {
     New-Item -ItemType Directory -Path $directory -Force | Out-Null
-    $shortcutPath = Join-Path $directory 'Doom Emacs.lnk'
+    $shortcutPaths += Join-Path $directory 'Doom Emacs.lnk'
+}
+$pinnedShortcut = Join-Path $TaskbarDirectory 'Doom Emacs.lnk'
+if (Test-Path -LiteralPath $pinnedShortcut -PathType Leaf) { $shortcutPaths += $pinnedShortcut }
+foreach ($shortcutPath in $shortcutPaths) {
     $shortcut = $shell.CreateShortcut($shortcutPath)
-    if ((Test-Path -LiteralPath $shortcutPath) -and
+    $changed = $false
+    if (-not ((Test-Path -LiteralPath $shortcutPath) -and
         $shortcut.TargetPath -eq $configuration.Target -and $shortcut.Arguments -ceq $arguments -and
         $shortcut.WorkingDirectory -eq $env:USERPROFILE -and
-        $shortcut.IconLocation -eq "$($configuration.Icon),0" -and
-        $shortcut.Description -ceq 'Reuse Doom Emacs, starting a daemon if needed') { continue }
-    $shortcut.TargetPath = $configuration.Target
-    $shortcut.Arguments = $arguments
-    $shortcut.WorkingDirectory = $env:USERPROFILE
-    $shortcut.IconLocation = "$($configuration.Icon),0"
-    $shortcut.Description = 'Reuse Doom Emacs, starting a daemon if needed'
-    $shortcut.Save()
-    $script:emacsIntegrationChanged = $true
+        $shortcut.IconLocation -eq $configuration.IconResource -and
+        $shortcut.Description -ceq 'Reuse Doom Emacs, starting a daemon if needed')) {
+        $shortcut.TargetPath = $configuration.Target
+        $shortcut.Arguments = $arguments
+        $shortcut.WorkingDirectory = $env:USERPROFILE
+        $shortcut.IconLocation = $configuration.IconResource
+        $shortcut.Description = 'Reuse Doom Emacs, starting a daemon if needed'
+        $shortcut.Save()
+        $changed = $true
+    }
+    if ([Dotfiles.EmacsDesktop]::SetShortcutIdentity($shortcutPath, $configuration.AppId,
+            $configuration.RelaunchCommand, $configuration.IconResource)) { $changed = $true }
+    if ($changed) {
+        [Dotfiles.EmacsDesktop]::NotifyShortcutChanged($shortcutPath)
+        $script:emacsIntegrationChanged = $true
+    }
+}
+
+$runtime = Get-DotfilesEmacsRuntime
+foreach ($process in [Diagnostics.Process]::GetProcessesByName('emacs')) {
+    try {
+        if ($process.SessionId -ne [Diagnostics.Process]::GetCurrentProcess().SessionId -or
+            $process.MainModule.FileName -ne $runtime.Executable) { continue }
+        foreach ($window in [Dotfiles.EmacsDesktop]::GetEmacsWindows($process.Id)) {
+            if ([Dotfiles.EmacsDesktop]::SetWindowIdentity($window, $process.Id, $configuration.AppId,
+                    $configuration.RelaunchCommand, $configuration.IconResource)) {
+                $script:emacsIntegrationChanged = $true
+            }
+        }
+    } finally { $process.Dispose() }
 }
 
 function Set-EmacsRegistryValue {

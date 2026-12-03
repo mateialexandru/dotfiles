@@ -9,6 +9,14 @@ Choosing Emacs packages for language support, code navigation, and shell enhance
 
 ## Decisions
 
+### Maintained package patches
+
+Apply the gnuplot `incf` to `cl-incf` compatibility fix to a copied build file
+in a custom Straight build step before compilation, replacing any build symlink
+before writing. Do not patch the upstream checkout: Doom may rebuild packages
+before updating them, so even stashing a source patch before an upgrade can
+recreate the dirty-worktree blocker.
+
 ### 1. LSP Client: lsp-mode (Doom's default)
 
 **Choice:** bare `:tools lsp` — no `+eglot` flag, so lsp-mode + lsp-ui

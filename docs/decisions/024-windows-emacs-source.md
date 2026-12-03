@@ -43,6 +43,34 @@ absolute Windows short paths in that alternate command to avoid Windows
 emacsclient's nested-quote limitation; retain the managed PowerShell entry point
 when short paths are unavailable. Start menu, Send to, Open with and folder actions
 share one registration helper, use the installed icon, and preserve file defaults.
+Shortcuts and Windows frames share the explicit `Dotfiles.DoomEmacs` AppUserModelID;
+reconcile an existing managed taskbar pin as well as Start menu and Send to links.
+Set the frame's installed ICO through Emacs and its window identity through the
+Windows property store, validating the HWND's owner and Emacs window class. This
+per-frame integration does not start a daemon or change unrelated windows.
+Reconcile the same shell icon, display name, and relaunch properties on existing
+frames during installation; set them before the AppUserModelID. Use the compact
+managed PowerShell relaunch command, not the longer expanded native-client
+command, which exceeds the window property store's string limit. Notify Explorer
+of changed links specifically, without restarting it or clearing unrelated caches.
+An explicit `install.ps1 -RefreshTaskbar` may restart only the current user's
+interactive Explorer shell if its visible managed pin retains an obsolete identity.
+Check ownership, executable and session first; verify the new taskbar identity
+afterwards. Healthy repeated runs must not restart the shell. Never restart Emacs
+or manipulate unrelated pins for this migration.
+Font reconciliation checks per-user registration and live Windows family
+enumeration, not just downloaded files; activate repaired fonts and broadcast the
+change. Install Symbols Nerd Font Mono explicitly for nerd-icons; patched coding
+fonts do not substitute for its configured family. Doctor checks UI, coding, and
+icon font families separately.
+Map Nerd Font private-use ranges explicitly with the `iso10646-1` registry:
+otherwise Emacs treats a registry-less fontset entry as ASCII and excludes these
+glyphs despite the font being installed. Check real BMP and supplementary glyphs,
+not an ASCII-only font lookup. Scope a full-Unicode encoding override to the
+Symbols family so the normal BMP-only `iso10646-1` encoding does not exclude
+supplementary private-use icons. Do not change other families' encodings.
+Refresh the existing Doom font cache after new fonts are installed, or if its
+icon family cannot be resolved; unchanged installation must not reload fonts.
 Plain PowerShell `emacs` file/folder calls follow the managed daemon path;
 explicit editor flags remain available for diagnostics and batch use.
 Compiler/PATH settings are process-local. Launching does

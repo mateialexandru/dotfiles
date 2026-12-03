@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-Add-Type 'public static class DotfilesFonts { public static int AddFontResource(string path) { return 1; } }'
+Add-Type 'public static class DotfilesFonts { public static bool FailActivation; public static int AddFontResource(string path) { return FailActivation ? 0 : 1; } }'
 
 $tokens = $null
 $errors = $null
@@ -113,6 +113,18 @@ try {
             -Url 'https://example.invalid/font.zip' -FileNamePattern 'FiraSans*.otf'
     } finally { $loadedFont.Dispose() }
     Write-Host 'PASS: identical loaded fonts are reused without overwriting'
+
+    [DotfilesFonts]::FailActivation = $true
+    $failed = $false
+    try {
+        Install-FontArchive -Name 'FiraSans' -Families @('Fira Sans') `
+            -Url 'https://example.invalid/font.zip' -FileNamePattern 'FiraSans*.otf'
+    } catch {
+        if ($_.ToString() -notmatch 'Windows could not activate font') { throw }
+        $failed = $true
+    } finally { [DotfilesFonts]::FailActivation = $false }
+    if (-not $failed) { throw 'Font activation failures must stop reconciliation.' }
+    Write-Host 'PASS: failed font activation does not report a successful install'
 
     Set-Content -LiteralPath $fonts[0].FullName -Value 'different font content'
     $failed = $false

@@ -155,6 +155,32 @@ try {
                 }
                 Write-Host 'PASS: doctor rejects legacy and preview SDKs for the stable SDK baseline'
             }
+            & {
+                $fontCheck = $ast.Find({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                    $node.Name -eq 'Test-RequiredFonts'
+                }, $true)
+                . ([scriptblock]::Create($fontCheck.Extent.Text))
+                function Get-DotfilesFontFamily { $availableFonts }
+                $Quiet = $true
+                foreach ($case in @(
+                    @{ Fonts = @('Inter', 'Symbols Nerd Font Mono', 'JetBrainsMono NF'); Fails = 0 },
+                    @{ Fonts = @('Inter', 'Symbols Nerd Font Mono', 'JetBrainsMono Nerd Font'); Fails = 0 },
+                    @{ Fonts = @('Inter', 'JetBrainsMono NF'); Fails = 1 },
+                    @{ Fonts = @('Symbols Nerd Font Mono', 'JetBrainsMono NF'); Fails = 1 },
+                    @{ Fonts = @('Inter', 'Symbols Nerd Font Mono'); Fails = 1 },
+                    @{ Fonts = @(); Fails = 3 }
+                )) {
+                    $availableFonts = $case.Fonts
+                    $script:passed = 0
+                    $script:failed = 0
+                    Test-RequiredFonts
+                    Assert-True ($script:failed -eq $case.Fails -and $script:passed -eq (3 - $case.Fails)) `
+                        'Doctor must fail for missing baseline font families, accepting Windows Nerd Font aliases.'
+                }
+                Write-Host 'PASS: doctor detects missing UI, icon, and coding fonts rather than trusting downloaded files'
+            }
             $definition = $ast.Find({
                 param($node)
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and

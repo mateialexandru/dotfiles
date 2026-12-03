@@ -448,8 +448,12 @@ exit $Result
         $shortcutRoot = Join-Path $fixture 'shortcut repo with spaces'
         $programs = Join-Path $shortcutRoot 'Programs'
         $sendTo = Join-Path $shortcutRoot 'SendTo'
+        $taskbar = Join-Path $shortcutRoot 'Taskbar'
         $classes = "HKCU:\Software\DotfilesEmacsTest-$([guid]::NewGuid().ToString('N'))"
-        $installArguments = @{ ProgramsDirectory = $programs; SendToDirectory = $sendTo; ClassesRoot = $classes }
+        $installArguments = @{
+            ProgramsDirectory = $programs; SendToDirectory = $sendTo
+            TaskbarDirectory = $taskbar; ClassesRoot = $classes
+        }
         $homeDirectory = Join-Path $shortcutRoot 'user home'
         $doomDirectory = Join-Path $homeDirectory '.config\emacs'
         $compiler = Join-Path $shortcutRoot 'compiler'
@@ -458,12 +462,17 @@ exit $Result
         $process = $null
         try {
             New-Item -ItemType Directory -Path "$shortcutRoot\scripts", (Split-Path $receiptPath),
-                $doomDirectory, "$compiler\bin" -Force | Out-Null
-            Copy-Item "$PSScriptRoot\install-emacs-shortcut.ps1", "$PSScriptRoot\emacs-windows.ps1" "$shortcutRoot\scripts"
+                $doomDirectory, "$compiler\bin", $taskbar -Force | Out-Null
+            Copy-Item "$PSScriptRoot\install-emacs-shortcut.ps1", "$PSScriptRoot\emacs-windows.ps1",
+                "$PSScriptRoot\emacs-desktop.ps1" "$shortcutRoot\scripts"
             New-Item -ItemType File -Path "$compiler\bin\libgccjit-0.dll", "$doomDirectory\early-init.el" | Out-Null
             $env:USERPROFILE = $homeDirectory
             $shell = New-Object -ComObject WScript.Shell
             $shortcutPath = Join-Path $programs 'Doom Emacs.lnk'
+            $pinnedPath = Join-Path $taskbar 'Doom Emacs.lnk'
+            $pin = $shell.CreateShortcut($pinnedPath)
+            $pin.TargetPath = $env:ComSpec
+            $pin.Save()
             New-Item -Path "$classes\.txt\OpenWithProgids" -Force | Out-Null
             Set-ItemProperty -LiteralPath "$classes\.txt" -Name '(Default)' -Value 'Existing.Text'
             Set-ItemProperty -LiteralPath "$classes\.txt\OpenWithProgids" -Name 'Existing.Editor' -Value ''
@@ -487,7 +496,17 @@ exit $Result
                         '--reuse-frame' -in $configuration.Arguments -and '--alternate-editor' -in $configuration.Arguments) 'Warm launch is not a native, frame-reusing client with cold fallback'
                 }
                 Assert-True ($shortcut.WorkingDirectory -eq $homeDirectory) 'Shortcut starts in the installer directory'
-                Assert-True ($shortcut.IconLocation -eq "$iconDirectory\emacs.ico,0") 'Shortcut did not use the installed Emacs icon'
+                Assert-True ($shortcut.IconLocation -eq $configuration.IconResource) 'Shortcut did not use the installed Emacs icon'
+                foreach ($path in @($shortcutPath, (Join-Path $sendTo 'Doom Emacs.lnk'), $pinnedPath)) {
+                    Assert-True ([Dotfiles.EmacsDesktop]::GetShortcutAppId($path) -ceq $configuration.AppId) `
+                        'Managed shortcuts and existing taskbar pin must share the frame application identity'
+                    Assert-True (-not [Dotfiles.EmacsDesktop]::SetShortcutIdentity($path,
+                        $configuration.AppId, $configuration.RelaunchCommand, $configuration.IconResource)) `
+                        'Installer must reconcile shell icon and relaunch metadata as well as the application identity'
+                }
+                $pin = $shell.CreateShortcut($pinnedPath)
+                Assert-True ($pin.TargetPath -eq $configuration.Target -and
+                    $pin.IconLocation -eq $configuration.IconResource) 'Existing managed taskbar pin was not repaired'
                 $sendShortcut = $shell.CreateShortcut((Join-Path $sendTo 'Doom Emacs.lnk'))
                 Assert-True ($sendShortcut.TargetPath -eq $shortcut.TargetPath -and $sendShortcut.Arguments -eq $shortcut.Arguments) 'Send to does not use the same daemon client'
                 Assert-True ((Get-Item -LiteralPath "$classes\.txt").GetValue('') -eq 'Existing.Text' -and
@@ -499,9 +518,11 @@ exit $Result
                 Assert-True ($folderCommand.EndsWith('"%V\."')) 'Folder background does not preserve drive-root quoting'
                 $shortcutTime = (Get-Item -LiteralPath $shortcutPath).LastWriteTimeUtc
                 $sendTime = (Get-Item -LiteralPath (Join-Path $sendTo 'Doom Emacs.lnk')).LastWriteTimeUtc
+                $pinTime = (Get-Item -LiteralPath $pinnedPath).LastWriteTimeUtc
                 & "$shortcutRoot\scripts\install-emacs-shortcut.ps1" @installArguments
                 Assert-True ((Get-Item -LiteralPath $shortcutPath).LastWriteTimeUtc -eq $shortcutTime -and
-                    (Get-Item -LiteralPath (Join-Path $sendTo 'Doom Emacs.lnk')).LastWriteTimeUtc -eq $sendTime) `
+                    (Get-Item -LiteralPath (Join-Path $sendTo 'Doom Emacs.lnk')).LastWriteTimeUtc -eq $sendTime -and
+                    (Get-Item -LiteralPath $pinnedPath).LastWriteTimeUtc -eq $pinTime) `
                     'Unchanged desktop reconciliation rewrote existing shortcuts'
                 $shortcut.Arguments = 'stale shortcut'
                 $shortcut.Save()

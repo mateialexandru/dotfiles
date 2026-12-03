@@ -11,6 +11,7 @@ param(
 . "$PSScriptRoot\uv-security.ps1"
 . "$PSScriptRoot\python-windows.ps1"
 . "$PSScriptRoot\install-state.ps1"
+. "$PSScriptRoot\fonts-windows.ps1"
 
 $initialProcessPath = $env:PATH
 try {
@@ -420,6 +421,23 @@ function Test-EmacsCapability($name, $expression, $remedy) {
     }
 }
 
+function Test-RequiredFonts {
+    $fontFamilies = @(Get-DotfilesFontFamily)
+    foreach ($font in @(
+        @{ Name = 'Inter'; Families = @('Inter') },
+        @{ Name = 'Doom icon font'; Families = @('Symbols Nerd Font Mono') },
+        @{ Name = 'JetBrains Mono Nerd Font'; Families = @('JetBrainsMono NF', 'JetBrainsMono Nerd Font') }
+    )) {
+        if (@($font.Families | Where-Object { $_ -in $fontFamilies }).Count) {
+            $script:passed++
+            if (-not $Quiet) { Write-Host "  [ok] Font: $($font.Name)" -ForegroundColor Green }
+        } else {
+            $script:failed++
+            Write-Host "  [X] Font '$($font.Name)' is not available to Windows. Run .\install.ps1." -ForegroundColor Red
+        }
+    }
+}
+
 # Main execution
 Write-Host ""
 Write-Host "Doom Emacs Doctor" -ForegroundColor Magenta
@@ -440,6 +458,7 @@ Write-Host ""
 
 Write-Host "Environment" -ForegroundColor White
 Test-Environment
+Test-RequiredFonts
 Test-EmacsCapability "Emacs file notifications" `
     '(unless (and (require (quote filenotify) nil t) (fboundp (quote file-notify-add-watch))) (kill-emacs 1))' `
     "Run scripts\build-emacs-windows.ps1 to rebuild Emacs"

@@ -213,6 +213,11 @@ function Get-DotfilesDoomClientConfiguration {
         Target = $target
         Arguments = $arguments
         Icon = $icon
+        IconResource = "$($filesystem.GetFile($icon).ShortPath),0"
+        AppId = 'Dotfiles.DoomEmacs'
+        RelaunchCommand = ConvertTo-DotfilesWindowsCommandLine @(
+            $shortPowerShell, '-NoLogo', '-NoProfile', '-WindowStyle', 'Hidden', '-File', $shortLauncher, '-DoomClient'
+        )
         NativeClient = $nativeClient
     }
 }

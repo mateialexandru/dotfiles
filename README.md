@@ -178,6 +178,8 @@ Run **`sys doom upgrade`** explicitly for Doom and package updates. On Windows i
 checks packages even when core is current, preserves package pins and detached
 core revisions, and rejects dirty core source. Updates can take several minutes
 and regenerate Doom's profile; unchanged installation does not.
+The maintained gnuplot compatibility fix is applied to build copies before
+compilation, leaving its upstream checkout clean for subsequent upgrades.
 
 Run `sys check` afterwards to verify the environment.
 
@@ -237,6 +239,15 @@ font archives; only matching font files are extracted, and fonts already
 available on the machine are reused. macOS uses
 Homebrew font casks, and Linux installs the same preset families under
 `~/.local/share/fonts`.
+Windows installation also repairs missing Inter registry entries and activates
+existing font files without downloading them again. `sys check` verifies that
+Windows can enumerate Inter, the default JetBrains Mono Nerd Font, and
+**Symbols Nerd Font Mono**, the separate font used by Doom's dashboard and UI
+icons. A patched coding font alone does not satisfy the icon-font dependency.
+The installer refreshes a running Doom session only when fonts changed or its
+icon font/mapping needs repair; unchanged runs leave its font cache alone.
+Windows maps Nerd Font private-use characters explicitly with Unicode encoding,
+including supplementary-plane icons, instead of relying on ASCII font fallback.
 The `prose-libron` Fontaine preset pairs JetBrains Mono for code with
 [Libron](https://github.com/nicoverbruggen/libron/releases) for Org and Markdown
 body text. The installers add Libron for the current user; select the preset
@@ -284,6 +295,19 @@ Setup registers current-user **Doom Emacs** Start menu and **Send to** shortcuts
 **Open with** entries, and file/folder/background context actions with the Emacs
 icon. File defaults are unchanged. The native client reuses a frame, starting the
 accepted daemon through a singleton-locked PowerShell fallback only when needed.
+Managed shortcuts, an existing **Doom Emacs** taskbar pin, and graphical frames
+share the `Dotfiles.DoomEmacs` application identity. Each frame explicitly loads
+the installed Emacs icon. Setup also reconciles the shell's icon and relaunch
+properties on shortcuts and already-running frames, and notifies Explorer when
+a managed link changes. Merely matching application IDs is not enough to repair
+a blank taskbar icon. Setup reconciles existing managed shortcut files; it does
+not pin/unpin applications or restart Explorer. Windows can retain an older pin's
+cached identity until the shell is refreshed, even after its shortcut is repaired.
+For that migration, run `.\install.ps1 -RefreshTaskbar`. It checks the managed pin's
+actual taskbar identity and restarts only the current user's Explorer shell when
+stale, which briefly resets the taskbar and can close Explorer folder windows.
+Emacs remains running. Repeating the same command with a current pin does not
+restart Explorer.
 Setup reports a managed-launcher fallback where Windows short paths are unavailable
 (ADR-024). Closing the last client leaves the daemon running; a standalone GUI
 server can also be reused without becoming a daemon. Busy/starting servers get a

@@ -6,6 +6,31 @@
 (setq doom-font (font-spec :family "JetBrainsMono NF" :size 11.0)
       doom-variable-pitch-font (font-spec :family "Segoe UI" :size 12.0))
 
+(defun my/windows-apply-icon-font (&optional frame)
+  "Map private-use icon characters on FRAME to Doom's symbol-only font."
+  (when (eq (framep (or frame (selected-frame))) 'w32)
+    (with-selected-frame (or frame (selected-frame))
+      (let ((family "Symbols Nerd Font Mono")
+            (encoding '("\\`Symbols Nerd Font Mono-iso10646-1\\'" . unicode))
+            changed)
+        ;; The default iso10646-1 encoding excludes supplementary-plane icons.
+        (unless (equal (car font-encoding-alist) encoding)
+          (setq font-encoding-alist
+                (cons encoding (assoc-delete-all (car encoding) font-encoding-alist))
+                changed t))
+        (dolist (range '((#xe000 . #xf8ff) (#xf0000 . #xffffd) (#x100000 . #x10fffd)))
+          (when (or changed
+                    (not (equal (downcase (or (car (fontset-font t (car range))) ""))
+                                (downcase family))))
+            (set-fontset-font t range (font-spec :family family :registry "iso10646-1"
+                                                :script 'symbol) nil 'prepend)
+            (setq changed t)))
+        changed))))
+
+(add-hook 'after-make-frame-functions #'my/windows-apply-icon-font)
+(add-hook 'after-setting-font-hook #'my/windows-apply-icon-font)
+(dolist (frame (frame-list)) (my/windows-apply-icon-font frame))
+
 (defcustom my/windows-font-backends '(harfbuzz gdi)
   "Preferred font renderers for Windows frames.
 Prefer HarfBuzz for composed text and modeline icons.  GDI-first is an
@@ -40,6 +65,40 @@ Run `my/windows-apply-font-backends' after changing this."
                    (string-match-p "[/\\\\]WindowsApps\\(?:[/\\\\]\\|\\'\\)" path))))
           exec-path)))
     (executable-find name)))
+
+(defun my/windows-apply-window-identity (frame)
+  "Match FRAME's taskbar identity and icon to the managed Doom shortcut."
+  (when (eq (framep frame) 'w32)
+    (let ((icon (expand-file-name "../share/icons/hicolor/scalable/apps/emacs.ico"
+                                  invocation-directory))
+          (script (expand-file-name "../../scripts/set-emacs-window-identity.ps1"
+                                    (file-truename doom-user-dir)))
+          (powershell (my/windows-real-executable "pwsh")))
+      (unless (and powershell (file-exists-p icon) (file-exists-p script))
+        (error "Doom Windows desktop integration is incomplete; run install.ps1"))
+      (set-frame-parameter frame 'icon-type icon)
+      (let ((process-connection-type nil)
+            (w32-start-process-show-window nil))
+        (make-process
+         :name "doom-window-identity" :buffer (generate-new-buffer " *doom-window-identity*")
+         :noquery t
+         :command (list powershell "-NoLogo" "-NoProfile" "-NonInteractive"
+                        "-WindowStyle" "Hidden" "-File" script
+                        "-WindowId" (frame-parameter frame 'window-id)
+                        "-ProcessId" (number-to-string (emacs-pid)))
+         :sentinel
+         (lambda (process _event)
+           (when (memq (process-status process) '(exit signal))
+             (unwind-protect
+                 (unless (zerop (process-exit-status process))
+                   (display-warning 'doom
+                                    (with-current-buffer (process-buffer process)
+                                      (buffer-string))
+                                    :error))
+               (kill-buffer (process-buffer process))))))))))
+
+(add-hook 'after-make-frame-functions #'my/windows-apply-window-identity)
+(dolist (frame (frame-list)) (my/windows-apply-window-identity frame))
 
 (let* ((git (my/windows-real-executable "git"))
        (bash-on-path (my/windows-real-executable "bash"))

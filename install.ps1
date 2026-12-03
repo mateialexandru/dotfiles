@@ -12,7 +12,8 @@ param(
     [switch]$AllowPyrightDownloads = $true,
     [string]$PyrightVersion,
     [switch]$AllowRuffDownloads = $true,
-    [string]$RuffVersion
+    [string]$RuffVersion,
+    [switch]$RefreshTaskbar
 )
 
 $ErrorActionPreference = 'Stop'
@@ -73,6 +74,12 @@ foreach ($key in @('core.preloadindex', 'core.fscache', 'core.untrackedCache', '
     }
 }
 Write-Host "Git performance settings applied." -ForegroundColor Green
+
+if ($RefreshTaskbar) {
+    Write-Host "`n--- Doom taskbar cache ---" -ForegroundColor Cyan
+    . (Join-Path $scriptsDir 'emacs-desktop.ps1')
+    Repair-DotfilesEmacsTaskbar
+}
 
 Write-Host "`nDotfiles installation complete!" -ForegroundColor Green
 Write-Host "Run 'sys check' to verify everything is working." -ForegroundColor Gray

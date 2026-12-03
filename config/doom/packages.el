@@ -97,9 +97,20 @@
   :recipe (:host github :repo "wdavew/org-excalidraw"))
 
 ;; Gnuplot — major mode + org-plot integration
-;; :pre-build patches gnuplot-context.el: bare incf → cl-incf (Emacs 30 cl-lib compat)
+;; Patch build copies, not the upstream checkout that upgrades need to keep clean.
+(defun straight--build-dotfiles-gnuplot-compat (_recipe)
+  (let ((file (straight--build-file "gnuplot" "gnuplot-context.el")))
+    (with-temp-buffer
+      (insert-file-contents file)
+      (goto-char (point-min))
+      (while (search-forward "(incf " nil t)
+        (replace-match "(cl-incf " t t))
+      ;; Straight may link build files to their source; replace the link first.
+      (delete-file file)
+      (write-region (point-min) (point-max) file nil 'silent))))
+
 (package! gnuplot
-  :recipe (:pre-build (("perl" "-i" "-pe" "s/\\(incf /(cl-incf /g" "gnuplot-context.el"))))
+  :recipe (:build (dotfiles-gnuplot-compat autoloads compile native-compile info)))
 (package! gnuplot-mode)
 (package! spacious-padding)
 
