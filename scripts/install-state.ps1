@@ -68,7 +68,7 @@ function Invoke-DotfilesTrackedInstall {
 }
 
 function Install-DotfilesRustTool {
-    param([string]$Name, [string]$ToolDirectory)
+    param([string]$Name, [string]$ToolDirectory, [string[]]$BinaryNames = @($Name))
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'cargo is required.' }
     $root = if ($env:CARGO_INSTALL_ROOT) { $env:CARGO_INSTALL_ROOT }
         elseif ($env:CARGO_HOME) { $env:CARGO_HOME }
@@ -89,7 +89,7 @@ function Install-DotfilesRustTool {
     foreach ($configurationName in @('config', 'config.toml')) { $inputs += Join-Path $cargoHome $configurationName }
     $compiler = & rustc -vV
     if ($LASTEXITCODE -ne 0) { throw 'Could not identify the Rust toolchain.' }
-    $values = @($compiler) + @($root, $env:CARGO_BUILD_TARGET, $env:RUSTFLAGS, $env:CARGO_ENCODED_RUSTFLAGS)
+    $values = @($compiler) + @($root, $env:CARGO_BUILD_TARGET, $env:RUSTFLAGS, $env:CARGO_ENCODED_RUSTFLAGS) + $BinaryNames
     Invoke-DotfilesTrackedInstall -Name "rust-$Name" -InputFiles $inputs -InputValues $values `
         -OutputPaths {
             $command = Get-Command "$toolName.exe" -CommandType Application -ErrorAction SilentlyContinue
@@ -102,7 +102,7 @@ function Install-DotfilesRustTool {
                             $source = ([uri]$Matches[1]).LocalPath
                             if ([IO.Path]::GetFullPath($source).TrimEnd('\') -eq
                                 [IO.Path]::GetFullPath($ToolDirectory).TrimEnd('\')) {
-                                $command.Source
+                                foreach ($binary in $BinaryNames) { Join-Path (Split-Path $command.Source) "$binary.exe" }
                                 break
                             }
                         }

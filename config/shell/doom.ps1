@@ -5,18 +5,20 @@
 . "$PSScriptRoot/notify.ps1"
 
 $script:DoomBin = Join-Path $PSScriptRoot '..\..\scripts\invoke-doom.ps1'
-$script:DotfilesEmacsLauncher = Join-Path $PSScriptRoot '..\..\scripts\emacs-windows.ps1'
+$script:DotfilesEmacsBin = Split-Path (Get-Command doom-launcher.exe -CommandType Application -ErrorAction Stop).Source
+$env:PATH = $script:DotfilesEmacsBin + ';' + (($env:PATH -split ';' | Where-Object {
+    $_.TrimEnd('\') -ine $script:DotfilesEmacsBin.TrimEnd('\')
+}) -join ';')
+$env:EDITOR = '"' + (Join-Path $script:DotfilesEmacsBin 'emacsclient.exe') + '" --create-frame'
+$env:VISUAL = $env:EDITOR
+$env:ALTERNATE_EDITOR = $null
 
 function emacs {
-    if (@($args | Where-Object { $_ -like '-*' }).Count) {
-        & $script:DotfilesEmacsLauncher -EmacsArguments @($args)
-    } else {
-        & $script:DotfilesEmacsLauncher -DoomClient -EmacsArguments @($args)
-    }
+    & (Join-Path $script:DotfilesEmacsBin 'emacs.exe') @args
 }
-function emacsclient { & $script:DotfilesEmacsLauncher -Client -EmacsArguments @($args) }
-function emacsclientw { & $script:DotfilesEmacsLauncher -Client -Gui -EmacsArguments @($args) }
-function runemacs { & $script:DotfilesEmacsLauncher -DoomClient -EmacsArguments @($args) }
+function emacsclient { & (Join-Path $script:DotfilesEmacsBin 'emacsclient.exe') @args }
+function emacsclientw { & (Join-Path $script:DotfilesEmacsBin 'emacsclientw.exe') @args }
+function runemacs { & (Join-Path $script:DotfilesEmacsBin 'runemacs.exe') @args }
 
 function dsync {
     <#

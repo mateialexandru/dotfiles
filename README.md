@@ -305,11 +305,25 @@ and compiler selection. For a daemon restart, save and quit normally, then:
 ```
 
 Plain `emacs` and `emacs <files-or-folders>` reuse the Doom daemon and its frame.
-Explicit Emacs flags retain direct invocation (`emacs --daemon`, `emacs -Q`),
-and the low-level clients still accept ordinary flags (`emacsclient -c -n`);
-the script takes `-EmacsArguments` to avoid PowerShell parameter binding.
-Use `-Gui -EmacsArguments @('-Q')` for a clean diagnostic window.
-Offline build/launcher regressions: `.\scripts\test-build-emacs-windows.ps1`.
+Windows installs stable native `emacs`, `runemacs`, `emacsclient`, and
+`emacsclientw` frontends alongside `doom-launcher`; all share one activation
+policy. PowerShell, Nushell, external editor settings and desktop registrations
+use them. Current-user Windows App Paths also routes Run-dialog/ShellExecute
+lookups to those frontends; the installer saves `EDITOR`/`VISUAL` for new processes.
+Ordinary opens use the accepted client and start Doom under its singleton
+lock only if absent. Evaluation (`emacsclient -e ...`, also `emacs --eval ...`) and
+explicit server selections connect only; they never start a daemon. Client frame,
+terminal and waiting flags remain available (`emacsclient -c`, `-t`, `-n`).
+Explicit `-q`/`-Q`, `--no-init-file`, `--quick`, batch/script and editor help/version
+requests use the accepted standalone runtime. Other startup-only flags fail with
+guidance rather than silently starting another editor; use `sys restart` for a
+managed restart. Client alternate-editor overrides are rejected.
+The PowerShell script takes `-EmacsArguments` to avoid parameter binding; its
+public entry point uses the same native policy. Low-level runtime functions remain
+available for builders and explicit diagnostics. This does not block deliberate
+absolute-path invocation of a raw executable.
+Regressions: `.\scripts\test-build-emacs-windows.ps1` and
+`.\scripts\test-doom-desktop-launcher.ps1` (after `cargo build` in `tools\doom-launcher`).
 
 Setup registers current-user **Doom Emacs** Start menu and **Send to** shortcuts,
 **Open with** entries, and file/folder/background context actions with the Emacs
@@ -319,17 +333,22 @@ taskbar links to the same approved path. Explicit `-q`/`-Q` (or `--no-init-file`
 `--quick`) shortcuts are intentional exceptions and are left alone. Stock Emacs
 installations are not uninstalled. PowerShell `emacs -q` and `runemacs -q` use the
 accepted build without Doom; ordinary opens reuse Doom. File defaults are unchanged.
-The native client reuses a frame, starting the
-accepted daemon through a singleton-locked PowerShell fallback only when needed.
-The installer builds a dependency-free native GUI launcher that creates this
-fallback without a console, rather than hiding PowerShell after its window opens.
-Cold startup still waits for Doom to become ready; warm native-client launches
-do not start PowerShell. Taskbar relaunch uses the same console-free wrapper.
+The installer builds dependency-free console/GUI frontends sharing one native
+implementation. Their fixed paths, a fixed installed ICO, and an atomically
+updated runtime manifest keep registered entry points stable across accepted-build
+upgrades. Warm launches do not start PowerShell. Cold startup invokes the locked
+bootstrap without a console and waits for Doom; that bootstrap never opens an
+extra frame. Startup diagnostics go to a per-launch log beside the server file,
+not inherited output pipes that keep the launcher alive for the daemon's lifetime.
+Taskbar relaunch uses the same stable GUI frontend.
 Managed shortcuts, existing **Doom Emacs** taskbar pins (including renamed pins),
 and graphical frames share the `Dotfiles.DoomEmacs` application identity. Each frame explicitly loads
 the installed Emacs icon. Setup also reconciles the shell's icon and relaunch
 properties on shortcuts and already-running frames, and notifies Explorer when
-a managed link changes. Merely matching application IDs is not enough to repair
+a managed link changes. Existing link files are updated in place after preparing
+a complete unpinned sibling. Replacing/renaming a pinned `.lnk` can make Windows
+track its deleted safe-save temporary file instead, so file identity is preserved.
+Merely matching application IDs is not enough to repair
 a blank taskbar icon. Setup reconciles managed shortcut files without restarting
 Explorer or changing unrelated pins. Windows can retain an older pin's
 cached identity until the shell is refreshed, even after its shortcut is repaired.
@@ -340,16 +359,19 @@ stale. This briefly resets the taskbar and can close Explorer folder windows.
 Emacs remains running. Repeating the same command with a current pin does not
 restart Explorer: a successful refresh records the managed pin configuration and
 shell process. An uninspectable taskbar is not reported as healthy.
-Every install also keeps Doom pinned as the **first application** on the taskbar,
-moving only Doom and preserving every other app's relative order. Windows' own
-pin menu and drag-and-drop are used; the installer does not replace the pin list.
-A correct position and pin configuration are a no-op. Pinning requires an unlocked
-interactive desktop; missing shell controls fail explicitly rather than claiming success.
-If Doom is not running or pinned, setup pins the registered Start menu app through
-Windows Search without launching Emacs. Changed pin metadata is re-pinned through
-Windows so its icon cache is refreshed without restarting Explorer.
-Setup reports a managed-launcher fallback where Windows short paths are unavailable
-(ADR-024). Closing the last client leaves the daemon running; a standalone GUI
+Setup's taskbar policy keeps Doom pinned as the **first application**, moving only
+Doom. It snapshots the shell's persistent pin membership/order before and after
+changes, including shortcut reconciliation and explicit Explorer refresh;
+visible running buttons and `.lnk` files are not proof of pinning. Other pins must
+remain unchanged. The installer never reconstructs missing unrelated pins or
+writes the binary Taskband registry.
+Healthy first-position pins are a no-input no-op, even when launcher metadata
+changes; metadata changes no longer cause unpin/re-pin. Pin menu actions require
+verified association with the intended app and shell. Windows Search names alone
+are insufficient: an absent taskbar button or an unverifiable shell API/menu fails
+explicitly without guessing or starting Emacs. An unlocked interactive desktop is
+required. Icon-cache repair remains the explicit `-RefreshTaskbar` operation.
+Closing the last client leaves the daemon running; a standalone GUI
 server can also be reused without becoming a daemon. Busy/starting servers get a
 two-minute readiness timeout rather than a second daemon; startup errors show a dialog.
 

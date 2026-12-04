@@ -162,6 +162,7 @@ try {
                 $bin = Join-Path $env:CARGO_INSTALL_ROOT 'bin'
                 [void][IO.Directory]::CreateDirectory($bin)
                 [IO.File]::WriteAllText((Join-Path $bin 'sys.exe'), 'fixture executable')
+                [IO.File]::WriteAllText((Join-Path $bin 'companion.exe'), 'fixture companion')
                 $sourceUri = [uri]::new([IO.Path]::GetFullPath($crate)).AbsoluteUri
                 $metadata = @{ installs = @{ "sys 0.1.0 (path+$sourceUri)" = @{} } } | ConvertTo-Json -Depth 4
                 [IO.File]::WriteAllText((Join-Path $env:CARGO_INSTALL_ROOT '.crates2.json'), $metadata)
@@ -174,6 +175,13 @@ try {
             Remove-Item -LiteralPath (Join-Path $env:CARGO_INSTALL_ROOT 'bin\sys.exe')
             [void](Install-DotfilesRustTool -Name sys -ToolDirectory $crate)
             if ($cargoCalls.Count -ne 3) { throw 'Rust source changes or deleted binary did not trigger exactly one rebuild.' }
+            [void](Install-DotfilesRustTool -Name sys -ToolDirectory $crate -BinaryNames @('sys', 'companion'))
+            if (Install-DotfilesRustTool -Name sys -ToolDirectory $crate -BinaryNames @('sys', 'companion')) {
+                throw 'Unchanged multi-binary package reinstalled.'
+            }
+            Remove-Item -LiteralPath (Join-Path $env:CARGO_INSTALL_ROOT 'bin\companion.exe')
+            [void](Install-DotfilesRustTool -Name sys -ToolDirectory $crate -BinaryNames @('sys', 'companion'))
+            if ($cargoCalls.Count -ne 5) { throw 'A missing companion frontend did not invalidate the package output receipt.' }
             Write-Host 'PASS: Rust tools skip unchanged builds and rebuild for new sources or a missing executable'
         } finally {
             $env:LOCALAPPDATA = $previousLocal

@@ -3,7 +3,7 @@ param(
     [switch]$Client,
     [switch]$Gui,
     [switch]$DoomClient,
-    [switch]$NoErrorDialog,
+    [switch]$EnsureDoom,
     [string[]]$EmacsArguments = @()
 )
 
@@ -39,6 +39,7 @@ function Invoke-DotfilesEmacs {
     $path = $env:PATH
     $compiler = $env:EMACS_NATIVE_COMP_ROOT
     $serverFile = $env:EMACS_SERVER_FILE
+    $alternateEditor = $env:ALTERNATE_EDITOR
     $daemon = -not $Client -and [bool]($Arguments -match '^--daemon(?:=[A-Za-z0-9._-]+)?$')
     try {
         $PSNativeCommandArgumentPassing = 'Standard'
@@ -47,6 +48,7 @@ function Invoke-DotfilesEmacs {
         if ($Client -and -not $env:EMACS_SERVER_FILE) {
             $env:EMACS_SERVER_FILE = Join-Path $env:USERPROFILE '.config\emacs\server\server'
         }
+        if ($Client) { $env:ALTERNATE_EDITOR = $null }
         if (-not $Gui -and -not $daemon) {
             & $executable @Arguments
             if ($LASTEXITCODE -ne 0) { throw "Emacs failed (exit $LASTEXITCODE)." }
@@ -69,6 +71,7 @@ function Invoke-DotfilesEmacs {
         $env:PATH = $path
         $env:EMACS_NATIVE_COMP_ROOT = $compiler
         $env:EMACS_SERVER_FILE = $serverFile
+        $env:ALTERNATE_EDITOR = $alternateEditor
     }
 }
 
@@ -123,7 +126,7 @@ function Test-DotfilesDoomServer {
 }
 
 function Open-DotfilesDoom {
-    param([int]$StartupTimeoutSeconds = 120, [string[]]$Paths = @())
+    param([int]$StartupTimeoutSeconds = 120, [string[]]$Paths = @(), [switch]$EnsureOnly)
     $files = @($Paths | ForEach-Object {
         $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($_)
     })
@@ -165,8 +168,10 @@ function Open-DotfilesDoom {
                 Start-Sleep -Milliseconds 250
             }
         }
-        Invoke-DotfilesEmacs -Client -Gui -Arguments (
-            @('--server-file', $serverFile, '--reuse-frame', '--no-wait', '--') + $files)
+        if (-not $EnsureOnly) {
+            Invoke-DotfilesEmacs -Client -Gui -Arguments (
+                @('--server-file', $serverFile, '--reuse-frame', '--no-wait', '--') + $files)
+        }
     } finally {
         if ($daemon) { $daemon.Dispose() }
         if ($locked) { $mutex.ReleaseMutex() }
@@ -193,17 +198,18 @@ function Test-DotfilesEmacsNoInitArguments {
 
 function Open-DotfilesEmacs {
     param([string[]]$Arguments)
-    $files = @()
-    $literal = $false
-    foreach ($argument in $Arguments) {
-        if (-not $literal -and $argument -ceq '--') { $literal = $true; continue }
-        if (-not $literal -and $argument.StartsWith('-')) {
-            Invoke-DotfilesEmacs -Gui -Arguments $Arguments
-            return
-        }
-        $files += $argument
-    }
-    Open-DotfilesDoom -Paths $files
+    Invoke-DotfilesManagedEmacs -Arguments $Arguments -Gui
+}
+
+function Invoke-DotfilesManagedEmacs {
+    param([switch]$Client, [switch]$Gui, [string[]]$Arguments = @())
+    $name = if ($Client) { if ($Gui) { 'emacsclientw.exe' } else { 'emacsclient.exe' } }
+        elseif ($Gui) { 'doom-launcher.exe' } else { 'emacs.exe' }
+    $launcher = Get-Command doom-launcher.exe -CommandType Application -ErrorAction Stop
+    $path = Join-Path (Split-Path $launcher.Source) $name
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Managed Emacs activation is incomplete. Run install.ps1.' }
+    & $path @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "Managed Emacs failed (exit $LASTEXITCODE)." }
 }
 
 function Get-DotfilesDoomClientConfiguration {
@@ -218,8 +224,6 @@ function Get-DotfilesDoomClientConfiguration {
     if (-not (Test-Path -LiteralPath "$doom\early-init.el" -PathType Leaf)) {
         throw "Doom is not set up at $doom. Run install.ps1 first."
     }
-    $powershell = Join-Path $PSHOME 'pwsh.exe'
-    $launcher = Join-Path $PSScriptRoot 'emacs-windows.ps1'
     if (-not $DesktopLauncher) {
         $command = Get-Command doom-launcher.exe -CommandType Application -ErrorAction SilentlyContinue
         if ($command) { $DesktopLauncher = $command.Source }
@@ -228,36 +232,45 @@ function Get-DotfilesDoomClientConfiguration {
         throw 'The console-free Doom launcher is missing. Run install.ps1.'
     }
     $filesystem = New-Object -ComObject Scripting.FileSystemObject
+    $icon = Join-Path (Split-Path $DesktopLauncher) 'doom-emacs.ico'
     $shortDesktopLauncher = $filesystem.GetFile($DesktopLauncher).ShortPath
-    $shortPowerShell = $filesystem.GetFile($powershell).ShortPath
-    $shortLauncher = $filesystem.GetFile($launcher).ShortPath
-    # Windows emacsclient cannot safely nest quoted paths in its alternate-editor command.
-    $nativeClient = $shortDesktopLauncher -notmatch '\s' -and
-        $shortPowerShell -notmatch '\s' -and $shortLauncher -notmatch '\s'
-    if ($nativeClient) {
-        $target = $runtime.GuiClient
-        $fallback = "$shortDesktopLauncher $shortPowerShell $shortLauncher"
-        $arguments = @('--server-file', "$doom\server\server", '--alternate-editor', $fallback,
-            '--reuse-frame', '--no-wait', '--')
-    } else {
-        $target = $DesktopLauncher
-        $arguments = @($powershell, $launcher)
-    }
-    $icon = Join-Path (Split-Path (Split-Path $runtime.Executable)) 'share\icons\hicolor\scalable\apps\emacs.ico'
-    if (-not (Test-Path -LiteralPath $icon -PathType Leaf)) { $icon = $runtime.Executable }
     [pscustomobject]@{
-        Target = $target
-        Arguments = $arguments
+        Target = $DesktopLauncher
+        Arguments = @()
         Icon = $icon
         IconResource = "$($filesystem.GetFile($icon).ShortPath),0"
         AppId = 'Dotfiles.DoomEmacs'
         RelaunchCommand = ConvertTo-DotfilesWindowsCommandLine @(
-            $shortDesktopLauncher, $shortPowerShell, $shortLauncher
+            $shortDesktopLauncher
         )
-        NativeClient = $nativeClient
+        NativeClient = $true
         DesktopLauncher = $DesktopLauncher
-        DesktopArguments = @($powershell, $launcher)
+        DesktopArguments = @()
     }
+}
+
+function Set-DotfilesEmacsActivation {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([Parameter(Mandatory)][string]$DesktopLauncher)
+    . "$PSScriptRoot\install-state.ps1"
+    $runtime = Get-DotfilesEmacsRuntime
+    foreach ($path in @($runtime.Client, $runtime.GuiClient, $runtime.GuiExecutable)) {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Accepted Emacs activation executable is missing: $path" }
+    }
+    $directory = Split-Path $DesktopLauncher
+    $icon = Join-Path (Split-Path (Split-Path $runtime.Executable)) 'share\icons\hicolor\scalable\apps\emacs.ico'
+    if (-not (Test-Path -LiteralPath $icon -PathType Leaf)) { throw "Accepted Emacs icon is missing: $icon" }
+    $iconTarget = Join-Path $directory 'doom-emacs.ico'
+    if (-not $PSCmdlet.ShouldProcess($directory, 'Reconcile stable Emacs activation manifest and icon')) { return }
+    if (-not (Test-Path -LiteralPath $iconTarget -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $icon).Hash -cne (Get-FileHash -LiteralPath $iconTarget).Hash) {
+        Copy-Item -LiteralPath $icon -Destination $iconTarget -Force -ErrorAction Stop
+    }
+    $fields = @('dotfiles-emacs-1', (Join-Path $PSHOME 'pwsh.exe'), (Join-Path $PSScriptRoot 'emacs-windows.ps1'),
+        $runtime.Executable, $runtime.GuiExecutable, $runtime.Client, $runtime.CompilerRoot,
+        ($runtime.NativeCompilation -ne $false).ToString().ToLowerInvariant(),
+        (Join-Path $env:USERPROFILE '.config\emacs\server\server'))
+    [void](Set-DotfilesInstallContent -Path (Join-Path $directory 'doom-launcher.paths') -Content (($fields -join "`n") + "`n"))
 }
 
 function Get-DotfilesProcessPath {
@@ -280,16 +293,11 @@ function Get-DotfilesProcessPath {
 
 if ($MyInvocation.InvocationName -ne '.') {
     $ErrorActionPreference = 'Stop'
-    if ($DoomClient) {
-        try { Open-DotfilesEmacs -Arguments (@($EmacsArguments) + @($args)) }
-        catch {
-            if (-not $NoErrorDialog) {
-                Add-Type -AssemblyName System.Windows.Forms
-                [void][System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Doom Emacs', 'OK', 'Error')
-            }
-            throw
-        }
+    if ($EnsureDoom) {
+        Open-DotfilesDoom -EnsureOnly
+    } elseif ($DoomClient) {
+        Open-DotfilesEmacs -Arguments (@($EmacsArguments) + @($args))
     } else {
-        Invoke-DotfilesEmacs -Client:$Client -Gui:$Gui -Arguments (@($EmacsArguments) + @($args))
+        Invoke-DotfilesManagedEmacs -Client:$Client -Gui:$Gui -Arguments (@($EmacsArguments) + @($args))
     }
 }

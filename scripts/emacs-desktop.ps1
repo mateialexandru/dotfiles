@@ -112,6 +112,86 @@ namespace Dotfiles {
             void SetValue(ref PropertyKey key, ref PropVariant value);
             void Commit();
         }
+        // Only the read-only vtable prefix is declared. Never expose Modify/PinShellLink.
+        [ComImport, Guid("0DD79AE2-D156-45D4-9EEB-3B549769E940"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IPinnedList3 {
+            [PreserveSig] int EnumObjects(out IEnumFullIDList items);
+        }
+        [ComImport, Guid("D0191542-7954-4908-BC06-B2360BBE45BA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IEnumFullIDList {
+            [PreserveSig] int Next(uint count, out IntPtr item, out uint fetched);
+        }
+        [DllImport("shell32.dll", PreserveSig = false)]
+        private static extern void SHGetNameFromIDList(IntPtr item, uint nameType, out IntPtr name);
+        [DllImport("shell32.dll", PreserveSig = false)]
+        private static extern void SHGetPropertyStoreFromIDList(IntPtr item, uint flags, ref Guid iid, out IPropertyStore store);
+        public sealed class TaskbarPin {
+            public string ParsingName { get; set; }
+            public string AppId { get; set; }
+        }
+        private static string PinName(IntPtr item) {
+            IntPtr name = IntPtr.Zero;
+            try {
+                SHGetNameFromIDList(item, 0x80028000, out name);
+                return Marshal.PtrToStringUni(name);
+            } finally { if (name != IntPtr.Zero) Marshal.FreeCoTaskMem(name); }
+        }
+        private static void VisitTaskbarPins(Action<IntPtr> visit) {
+            object instance = null;
+            IEnumFullIDList items = null;
+            try {
+                instance = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("90AA3A4E-1CBA-4233-B8BB-535773D48449"), true));
+                var list = (IPinnedList3)instance;
+                Marshal.ThrowExceptionForHR(list.EnumObjects(out items));
+                if (items == null) throw new InvalidOperationException("The shell did not expose its persistent pin list.");
+                int count = 0;
+                while (true) {
+                    IntPtr item;
+                    uint fetched;
+                    int status = items.Next(1, out item, out fetched);
+                    Marshal.ThrowExceptionForHR(status);
+                    if (status == 1 && fetched == 0) break;
+                    if (status != 0 || fetched != 1 || item == IntPtr.Zero)
+                        throw new InvalidOperationException("Incomplete persistent taskbar pin enumeration.");
+                    try { visit(item); }
+                    finally { Marshal.FreeCoTaskMem(item); }
+                    if (++count > 256) throw new InvalidOperationException("Unexpected persistent taskbar pin count.");
+                }
+            } finally {
+                if (items != null) Marshal.FinalReleaseComObject(items);
+                if (instance != null) Marshal.FinalReleaseComObject(instance);
+            }
+        }
+        public static TaskbarPin[] GetTaskbarPins() {
+            var result = new List<TaskbarPin>();
+            VisitTaskbarPins(item => {
+                IPropertyStore store = null;
+                try {
+                    var iid = typeof(IPropertyStore).GUID;
+                    SHGetPropertyStoreFromIDList(item, 0, ref iid, out store);
+                    result.Add(new TaskbarPin { ParsingName = PinName(item), AppId = Read(store, 5) });
+                } finally { if (store != null) Marshal.FinalReleaseComObject(store); }
+            });
+            return result.ToArray();
+        }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern void SHChangeNotify(uint change, uint flags, string first, string second);
+        public static void NotifyPinnedShortcutRenamed(string temporary, string original, uint shellProcessId) {
+            if (GetTaskbarProcessId() != shellProcessId || System.IO.File.Exists(temporary) ||
+                !System.IO.File.Exists(original) || GetShortcutAppId(original) != "Dotfiles.DoomEmacs")
+                throw new InvalidOperationException("The known Doom rename recovery target changed.");
+            bool found = false;
+            VisitTaskbarPins(item => {
+                if (!String.Equals(PinName(item), temporary, StringComparison.Ordinal)) return;
+                if (found) throw new InvalidOperationException("The renamed Doom pin is ambiguous.");
+                found = true;
+            });
+            if (!found) throw new InvalidOperationException("The exact renamed Doom pin no longer exists.");
+            if (GetTaskbarProcessId() != shellProcessId)
+                throw new InvalidOperationException("Explorer changed before the Doom rename notification.");
+            // Taskband remaps this safe-save alias on PATHW notifications, not the stale PIDL form.
+            SHChangeNotify(0x00000001, 0x00001005, temporary, original);
+        }
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
         private static extern void SHGetPropertyStoreFromParsingName(string path, IntPtr context,
             uint flags, ref Guid iid, out IPropertyStore store);
@@ -257,6 +337,137 @@ function Get-DotfilesTaskbarProcessId {
     [Dotfiles.EmacsDesktop]::GetTaskbarProcessId()
 }
 
+function Get-DotfilesPersistentTaskbarPin {
+    try { [Dotfiles.EmacsDesktop]::GetTaskbarPins() }
+    catch { throw "Persistent taskbar pin inspection is unavailable; refusing taskbar changes. $($_.Exception.Message)" }
+}
+
+function Get-DotfilesTaskbarPinSignature {
+    param([AllowEmptyCollection()][object[]]$Pins)
+    ConvertTo-Json -InputObject @($Pins | Select-Object ParsingName, AppId) -Compress
+}
+
+function Get-DotfilesTaskbarPinSnapshot {
+    $processId = Get-DotfilesTaskbarProcessId
+    if (-not $processId) { throw 'An interactive Explorer taskbar is required to inspect persistent pins.' }
+    $pins = @(Get-DotfilesPersistentTaskbarPin)
+    if (@($pins | Where-Object { -not $_.ParsingName }).Count -or
+        @($pins.ParsingName | Select-Object -Unique).Count -ne $pins.Count) {
+        throw 'Persistent taskbar pin identities are missing or ambiguous; refusing taskbar changes.'
+    }
+    $confirmed = @(Get-DotfilesPersistentTaskbarPin)
+    if ($processId -ne (Get-DotfilesTaskbarProcessId) -or
+        (Get-DotfilesTaskbarPinSignature $pins) -cne (Get-DotfilesTaskbarPinSignature $confirmed)) {
+        throw 'Persistent taskbar pins changed during inspection; refusing taskbar changes.'
+    }
+    [pscustomobject]@{ ProcessId = $processId; Pins = $pins }
+}
+
+function Assert-DotfilesTaskbarPinLink {
+    param($Snapshot)
+    if (@($Snapshot.Pins | Where-Object { $_.ParsingName -match '\.lnk~RF[0-9A-Fa-f]{6}\.TMP$' }).Count) {
+        throw 'A persistent taskbar pin references a safe-save temporary shortcut; refusing shell input or refresh. Recover only against its exact known baseline.'
+    }
+}
+
+function Assert-DotfilesTaskbarPinsPreserved {
+    param($Before, $After, [switch]$AllowDoomChange, [switch]$AllowShellChange)
+    if (-not $AllowShellChange -and $Before.ProcessId -ne $After.ProcessId) {
+        throw 'Explorer changed during taskbar reconciliation; no completion receipt saved.'
+    }
+    $expected = @($Before.Pins)
+    $actual = @($After.Pins)
+    if ($AllowDoomChange) {
+        $expected = @($expected | Where-Object AppId -CNE 'Dotfiles.DoomEmacs')
+        $actual = @($actual | Where-Object AppId -CNE 'Dotfiles.DoomEmacs')
+    }
+    if ((Get-DotfilesTaskbarPinSignature $expected) -cne (Get-DotfilesTaskbarPinSignature $actual)) {
+        throw 'Persistent taskbar pin membership or order changed unexpectedly; no completion receipt saved. No pins will be restored or replaced.'
+    }
+}
+
+function Get-DotfilesEmacsTaskbarLinkIdentity {
+    param([string]$Path)
+    $appId = [Dotfiles.EmacsDesktop]::GetShortcutAppId($Path)
+    $shell = New-Object -ComObject WScript.Shell
+    try {
+        $link = $shell.CreateShortcut($Path)
+        try { [pscustomobject]@{ AppId = $appId; TargetPath = $link.TargetPath } }
+        finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($link) }
+    } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) }
+}
+
+function Invoke-DotfilesEmacsTaskbarRenameNotification {
+    param([string]$TemporaryPath, [string]$OriginalPath, [uint32]$ShellProcessId)
+    [Dotfiles.EmacsDesktop]::NotifyPinnedShortcutRenamed($TemporaryPath, $OriginalPath, $ShellProcessId)
+}
+
+function Repair-DotfilesEmacsTaskbarLinkRename {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([Parameter(Mandatory)]$Baseline, [Parameter(Mandatory)][string]$ExpectedTargetPath)
+    $managed = @($Baseline.Pins | Where-Object AppId -CEQ 'Dotfiles.DoomEmacs')
+    if ($managed.Count -ne 1 -or -not $Baseline.ProcessId) { throw 'Rename recovery requires an exact baseline containing one known Doom pin.' }
+    $original = $managed[0].ParsingName
+    $directory = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'
+    if ((Split-Path $original -Parent) -ine $directory -or
+        (Split-Path $original -Leaf) -notmatch '^Doom Emacs(?: \(\d+\))?\.lnk$' -or
+        -not (Test-Path -LiteralPath $original -PathType Leaf) -or
+        (Split-Path $ExpectedTargetPath -Leaf) -ine 'doom-launcher.exe' -or
+        -not (Test-Path -LiteralPath $ExpectedTargetPath -PathType Leaf)) {
+        throw 'Rename recovery requires the known existing current-user Doom shortcut and native launcher.'
+    }
+    $identity = Get-DotfilesEmacsTaskbarLinkIdentity $original
+    if ($identity.AppId -cne 'Dotfiles.DoomEmacs' -or $identity.TargetPath -ine $ExpectedTargetPath) {
+        throw 'The known Doom shortcut does not target the approved native launcher; refusing rename notification.'
+    }
+    $before = Get-DotfilesTaskbarPinSnapshot
+    if ($before.ProcessId -ne $Baseline.ProcessId -or $before.Pins.Count -ne $Baseline.Pins.Count) {
+        throw 'Explorer or baseline pin membership changed; refusing rename recovery.'
+    }
+    $expectedSignature = Get-DotfilesTaskbarPinSignature $Baseline.Pins
+    if ((Get-DotfilesTaskbarPinSignature $before.Pins) -ceq $expectedSignature) {
+        Write-Host 'Already current: known Doom shortcut pin identity (no rename notification).' -ForegroundColor Gray
+        return
+    }
+    $index = 0
+    while ($Baseline.Pins[$index].ParsingName -cne $original) { $index++ }
+    $temporary = $before.Pins[$index].ParsingName
+    if ($temporary -cnotmatch ('^' + [regex]::Escape($original) + '~RF[0-9A-Fa-f]{6}\.TMP$') -or
+        ($before.Pins[$index].AppId -and $before.Pins[$index].AppId -cne 'Dotfiles.DoomEmacs') -or
+        (Test-Path -LiteralPath $temporary)) {
+        throw 'The current pin is not the exact missing safe-save rename of the baseline Doom shortcut; refusing recovery.'
+    }
+    $projected = @(for ($i = 0; $i -lt $before.Pins.Count; $i++) {
+        if ($i -eq $index) { $managed[0] } else { $before.Pins[$i] }
+    })
+    if ((Get-DotfilesTaskbarPinSignature $projected) -cne $expectedSignature) {
+        throw 'Unrelated persistent pins or order differ from the baseline; refusing rename recovery.'
+    }
+    if (-not $PSCmdlet.ShouldProcess($original, 'Notify Explorer of the exact known Doom safe-save rename back to its original shortcut')) { return }
+    Assert-DotfilesTaskbarPinsPreserved -Before $before -After (Get-DotfilesTaskbarPinSnapshot)
+    $identity = Get-DotfilesEmacsTaskbarLinkIdentity $original
+    if ($identity.AppId -cne 'Dotfiles.DoomEmacs' -or $identity.TargetPath -ine $ExpectedTargetPath -or
+        (Test-Path -LiteralPath $temporary) -or -not (Test-Path -LiteralPath $original -PathType Leaf)) {
+        throw 'The known Doom rename recovery target changed; refusing notification.'
+    }
+    Invoke-DotfilesEmacsTaskbarRenameNotification -TemporaryPath $temporary -OriginalPath $original -ShellProcessId $before.ProcessId
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $after = Get-DotfilesTaskbarPinSnapshot
+        if ($after.ProcessId -ne $before.ProcessId) { throw 'Explorer changed during rename recovery; no success recorded.' }
+        $signature = Get-DotfilesTaskbarPinSignature $after.Pins
+        if ($signature -ceq $expectedSignature) {
+            Write-Host 'Known Doom pin rename recovered; complete persistent baseline and order verified.' -ForegroundColor Green
+            return
+        }
+        if ($signature -cne (Get-DotfilesTaskbarPinSignature $before.Pins)) {
+            throw 'Unexpected persistent pin change during rename recovery; no pins will be restored or replaced.'
+        }
+        Start-Sleep -Milliseconds 100
+    } while ($timer.ElapsedMilliseconds -lt 5000)
+    throw 'The targeted rename notification did not restore the known Doom pin; refusing pin/unpin or shell restart fallback.'
+}
+
 function Get-DotfilesEmacsTaskbarButtonState {
     param([string]$Name, [string]$AutomationId, [int]$ShellProcessId, [string]$AppId = 'Dotfiles.DoomEmacs')
     if ($AutomationId -cne "Appid: $AppId" -and
@@ -312,12 +523,16 @@ function Repair-DotfilesEmacsTaskbar {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$StatePath = (Join-Path $env:LOCALAPPDATA 'dotfiles\install-state\doom-taskbar-cache.json'))
     . "$PSScriptRoot\install-state.ps1"
+    $pinsBefore = Get-DotfilesTaskbarPinSnapshot
+    Assert-DotfilesTaskbarPinLink $pinsBefore
     $state = @(Get-DotfilesEmacsTaskbarState)
     $fingerprint = Get-DotfilesEmacsTaskbarFingerprint
-    if (-not $fingerprint) {
-        Write-Host 'No managed Doom taskbar pin to refresh.' -ForegroundColor Gray
+    $managedPins = @($pinsBefore.Pins | Where-Object AppId -CEQ 'Dotfiles.DoomEmacs')
+    if (-not $managedPins.Count) {
+        Write-Host 'No persistent managed Doom taskbar pin to refresh.' -ForegroundColor Gray
         return
     }
+    if ($managedPins.Count -ne 1 -or -not $fingerprint) { throw 'The persistent Doom pin or its managed metadata is ambiguous; refusing Explorer refresh.' }
     if (-not $state.Count) { throw 'Managed Doom pins exist, but their taskbar buttons could not be inspected; cache health is unknown.' }
     $receipt = if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
         Get-Content -LiteralPath $StatePath -Raw -ErrorAction Stop | ConvertFrom-Json
@@ -341,6 +556,7 @@ function Repair-DotfilesEmacsTaskbar {
         throw 'Refusing to restart an Explorer process outside the current user and interactive session.'
     }
     if (-not $PSCmdlet.ShouldProcess("Explorer PID $explorerProcessId", 'Restart shell to refresh the Doom taskbar identity and icon cache')) { return }
+    Assert-DotfilesTaskbarPinsPreserved -Before $pinsBefore -After (Get-DotfilesTaskbarPinSnapshot)
     Write-Host 'Refreshing Explorer for the Doom pin; Emacs and other applications stay running.' -ForegroundColor Yellow
     Stop-Process -Id $explorerProcessId -Force -ErrorAction Stop
     $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -361,8 +577,12 @@ function Repair-DotfilesEmacsTaskbar {
             @($state | Where-Object ShellProcessId -NE $currentId).Count -eq 0) {
             $fingerprint = Get-DotfilesEmacsTaskbarFingerprint
             if (-not $fingerprint) { throw 'Managed Doom pins disappeared during refresh; no cache receipt saved.' }
+            $pinsAfter = Get-DotfilesTaskbarPinSnapshot
+            if ($pinsAfter.ProcessId -ne $currentId) { throw 'Explorer changed again during refresh; no cache receipt saved.' }
+            Assert-DotfilesTaskbarPinsPreserved -Before $pinsBefore -After $pinsAfter -AllowShellChange
             [void](Set-DotfilesInstallContent -Path $StatePath -Content (
-                @{ fingerprint = $fingerprint; processId = $currentId } | ConvertTo-Json))
+                @{ fingerprint = $fingerprint; processId = $currentId;
+                    pins = Get-DotfilesTaskbarPinSignature $pinsAfter.Pins } | ConvertTo-Json))
             Write-Host 'Doom taskbar identity and icon cache reloaded.' -ForegroundColor Green
             return
         }

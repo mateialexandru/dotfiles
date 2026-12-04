@@ -433,7 +433,7 @@ exit $Result
                 "$(Join-Path $PWD 'relative file.txt')|$fixture\folder with spaces\") 'File/folder paths were not preserved and resolved in the caller directory'
             $launches.Clear()
             $probes.Enqueue($true)
-            Open-DotfilesEmacs -Arguments @('--', '-q')
+            Open-DotfilesDoom -Paths @('-q')
             Assert-True ($launches[0].Client -and $launches[0].Arguments[-1] -ceq (Join-Path $PWD '-q')) 'A literal -q filename was treated as a no-init option'
             $launches.Clear()
             $probes.Enqueue($false)
@@ -445,6 +445,10 @@ exit $Result
             $failed = $false
             try { Open-DotfilesDoom } catch { $failed = $_ -match 'Existing server did not respond' }
             Assert-True ($failed -and $launches.Count -eq 0) 'An unresponsive server triggered a duplicate daemon'
+            function Invoke-DotfilesManagedEmacs {
+                param([switch]$Gui, [string[]]$Arguments)
+                $launches.Add([pscustomobject]@{ Client = $false; Gui = $Gui; Arguments = $Arguments })
+            }
             foreach ($option in @('-q', '-Q', '--no-init-file', '--quick')) {
                 $launches.Clear()
                 Open-DotfilesEmacs -Arguments @($option, 'a file.txt') | Out-Null
@@ -456,6 +460,32 @@ exit $Result
     }
     & {
         $shortcutRoot = Join-Path $fixture 'shortcut repo with spaces'
+        if (-not ('Dotfiles.ShortcutFileIdentity' -as [type])) {
+            Add-Type @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+namespace Dotfiles {
+    public static class ShortcutFileIdentity {
+        [StructLayout(LayoutKind.Sequential)] private struct Info {
+            public uint Attributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+            public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+        }
+        [DllImport("kernel32", SetLastError=true)]
+        private static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, out Info info);
+        public static string Read(string path) {
+            using (var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+                Info info;
+                if (!GetFileInformationByHandle(file.SafeFileHandle, out info))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                return info.Volume + ":" + info.IndexHigh + ":" + info.IndexLow;
+            }
+        }
+    }
+}
+'@
+        }
         $programs = Join-Path $shortcutRoot 'Programs'
         $sendTo = Join-Path $shortcutRoot 'SendTo'
         $taskbar = Join-Path $shortcutRoot 'Taskbar'
@@ -465,6 +495,7 @@ exit $Result
         $installArguments = @{
             ProgramsDirectory = $programs; SendToDirectory = $sendTo
             TaskbarDirectory = $taskbar; ClassesRoot = $classes
+            AppPathsRoot = "$classes\AppPaths"; EnvironmentRoot = "$classes\Environment"
             DesktopDirectory = $desktop
             DesktopLauncher = $desktopLauncher
         }
@@ -478,7 +509,7 @@ exit $Result
             New-Item -ItemType Directory -Path "$shortcutRoot\scripts", (Split-Path $receiptPath),
                 $doomDirectory, "$compiler\bin", $taskbar, $desktop, "$programs\Emacs-30.2" -Force | Out-Null
             Copy-Item "$PSScriptRoot\install-emacs-shortcut.ps1", "$PSScriptRoot\emacs-windows.ps1",
-                "$PSScriptRoot\emacs-desktop.ps1" "$shortcutRoot\scripts"
+                "$PSScriptRoot\emacs-desktop.ps1", "$PSScriptRoot\install-state.ps1" "$shortcutRoot\scripts"
             . "$shortcutRoot\scripts\emacs-desktop.ps1"
             New-Item -ItemType File -Path "$compiler\bin\libgccjit-0.dll", "$doomDirectory\early-init.el" | Out-Null
             New-Item -ItemType File -Path $desktopLauncher | Out-Null
@@ -525,7 +556,15 @@ exit $Result
                     "$shortcutRoot\$build\bin\emacsclient.exe", "$shortcutRoot\$build\bin\emacsclientw.exe" | Out-Null
                 @{ executable = "$shortcutRoot\$build\bin\emacs.exe"; compilerRoot = $compiler } |
                     ConvertTo-Json | Set-Content -LiteralPath $receiptPath
+                $fileIds = @{}
+                foreach ($path in @($pinnedPath, $renamedPinPath, $legacyPin)) {
+                    $fileIds[$path] = [Dotfiles.ShortcutFileIdentity]::Read($path)
+                }
                 & "$shortcutRoot\scripts\install-emacs-shortcut.ps1" @installArguments
+                foreach ($path in $fileIds.Keys) {
+                    Assert-True ([Dotfiles.ShortcutFileIdentity]::Read($path) -ceq $fileIds[$path]) `
+                        'Shortcut reconciliation replaced a pinned file record, which makes Windows follow a deleted safe-save temporary file'
+                }
                 $shortcut = $shell.CreateShortcut($shortcutPath)
                 $configuration = Get-DotfilesDoomClientConfiguration -DesktopLauncher $desktopLauncher
                 Assert-True (-not (Test-Path -LiteralPath $legacyMenu)) 'Stock Emacs Start menu duplicate was not retired'
@@ -536,8 +575,8 @@ exit $Result
                 Assert-True ($shortcut.TargetPath -eq $configuration.Target) 'Shortcut bypasses the selected client'
                 Assert-True ($shortcut.Arguments -ceq (ConvertTo-DotfilesWindowsCommandLine $configuration.Arguments)) 'Shortcut lost the managed fallback or quoting'
                 if ($configuration.NativeClient) {
-                    Assert-True ($shortcut.TargetPath -eq "$shortcutRoot\$build\bin\emacsclientw.exe" -and
-                        '--reuse-frame' -in $configuration.Arguments -and '--alternate-editor' -in $configuration.Arguments) 'Warm launch is not a native, frame-reusing client with cold fallback'
+                    Assert-True ($shortcut.TargetPath -eq $desktopLauncher -and
+                        $configuration.Arguments.Count -eq 0) 'Desktop activation does not use a stable, argument-free native frontend'
                 }
                 Assert-True ($shortcut.WorkingDirectory -eq $homeDirectory) 'Shortcut starts in the installer directory'
                 Assert-True ($shortcut.IconLocation -eq $configuration.IconResource) 'Shortcut did not use the installed Emacs icon'
@@ -561,6 +600,13 @@ exit $Result
                 Assert-True ($fileCommand.EndsWith('"%1"') -and $fileCommand.Contains($configuration.Target)) 'File action lost the client or file placeholder'
                 $folderCommand = (Get-Item -LiteralPath "$classes\Directory\Background\shell\OpenInEmacs\command").GetValue('')
                 Assert-True ($folderCommand.EndsWith('"%V\."')) 'Folder background does not preserve drive-root quoting'
+                foreach ($name in @('emacs.exe', 'runemacs.exe', 'emacsclient.exe', 'emacsclientw.exe')) {
+                    Assert-True ((Get-Item -LiteralPath "$classes\AppPaths\$name").GetValue('') -ceq
+                        (Join-Path (Split-Path $desktopLauncher) $name)) 'Windows App Paths bypassed the stable native frontend'
+                }
+                $editor = (Get-Item -LiteralPath "$classes\Environment").GetValue('EDITOR')
+                Assert-True ($editor -ceq (Get-Item -LiteralPath "$classes\Environment").GetValue('VISUAL') -and
+                    $editor.Contains((Join-Path (Split-Path $desktopLauncher) 'emacsclient.exe'))) 'External editor environment bypassed approved client routing'
                 $shortcutTime = (Get-Item -LiteralPath $shortcutPath).LastWriteTimeUtc
                 $sendTime = (Get-Item -LiteralPath (Join-Path $sendTo 'Doom Emacs.lnk')).LastWriteTimeUtc
                 $pinTime = (Get-Item -LiteralPath $pinnedPath).LastWriteTimeUtc
@@ -600,9 +646,9 @@ exit $Result
                     return $filesystem
                 }
                 $configuration = Get-DotfilesDoomClientConfiguration -DesktopLauncher $desktopLauncher
-                Assert-True (-not $configuration.NativeClient -and
+                Assert-True ($configuration.NativeClient -and
                     $configuration.Target -eq $desktopLauncher -and
-                    $configuration.Arguments[0] -eq (Join-Path $PSHOME 'pwsh.exe')) 'Unavailable short paths lost the console-free managed launcher'
+                    $configuration.Arguments.Count -eq 0) 'Unavailable short paths changed native activation or reintroduced nested bootstrap arguments'
             }
             $argumentProbe = Join-Path $shortcutRoot 'quote probe.ps1'
             $argumentResult = Join-Path $shortcutRoot 'quote result.json'
@@ -644,27 +690,30 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot 'shortcut-refreshed') -Value '
     & {
         $profilePath = Join-Path $PSScriptRoot '..\config\shell\doom.ps1'
         $ast = [Management.Automation.Language.Parser]::ParseFile($profilePath, [ref]$null, [ref]$null)
-        foreach ($name in @('emacs', 'runemacs')) {
+        foreach ($name in @('emacs', 'runemacs', 'emacsclient', 'emacsclientw')) {
             $function = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
             . ([scriptblock]::Create($function.Extent.Text))
         }
-        $script:DotfilesEmacsLauncher = 'Invoke-EmacsProfileProbe'
-        function Invoke-EmacsProfileProbe {
-            param([switch]$DoomClient, [string[]]$EmacsArguments)
-            $script:profileLaunch = @{ Daemon = [bool]$DoomClient; Arguments = @($EmacsArguments) }
-        }
+        $script:DotfilesEmacsBin = 'native frontend directory'
+        function Join-Path { param($Path, $ChildPath) $ChildPath }
+        function emacs.exe { $script:profileLaunch = @{ Name = 'emacs'; Arguments = @($args) } }
+        function runemacs.exe { $script:profileLaunch = @{ Name = 'runemacs'; Arguments = @($args) } }
+        function emacsclient.exe { $script:profileLaunch = @{ Name = 'emacsclient'; Arguments = @($args) } }
+        function emacsclientw.exe { $script:profileLaunch = @{ Name = 'emacsclientw'; Arguments = @($args) } }
         emacs 'a file.txt' '.'
-        Assert-True ($script:profileLaunch.Daemon -and
+        Assert-True ($script:profileLaunch.Name -ceq 'emacs' -and
             ($script:profileLaunch.Arguments -join '|') -eq 'a file.txt|.') 'Plain shell opens bypass the daemon'
         emacs '--batch' '--version'
-        Assert-True (-not $script:profileLaunch.Daemon -and
+        Assert-True ($script:profileLaunch.Name -ceq 'emacs' -and
             ($script:profileLaunch.Arguments -join '|') -eq '--batch|--version') 'Explicit editor flags lost direct invocation'
         foreach ($option in @('-q', '-Q')) {
             emacs $option
-            Assert-True (-not $script:profileLaunch.Daemon -and $script:profileLaunch.Arguments[0] -ceq $option) 'Shell no-init launch was not forwarded unchanged'
+            Assert-True ($script:profileLaunch.Name -ceq 'emacs' -and $script:profileLaunch.Arguments[0] -ceq $option) 'Shell no-init launch was not forwarded unchanged'
             runemacs $option
-            Assert-True ($script:profileLaunch.Daemon -and $script:profileLaunch.Arguments[0] -ceq $option) 'GUI shell entry bypassed managed diagnostic dispatch'
+            Assert-True ($script:profileLaunch.Name -ceq 'runemacs' -and $script:profileLaunch.Arguments[0] -ceq $option) 'GUI shell entry bypassed managed diagnostic dispatch'
         }
+        emacsclient -e '(emacs-pid)'
+        Assert-True ($script:profileLaunch.Name -ceq 'emacsclient' -and $script:profileLaunch.Arguments[0] -ceq '-e') 'Console evaluation bypassed shared native routing'
         Write-Host 'PASS: PowerShell file opens reuse the daemon while explicit editor flags are preserved'
     }
 } finally {

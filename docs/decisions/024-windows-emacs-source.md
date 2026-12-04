@@ -36,19 +36,38 @@ The builder validates Emacs, not Doom. Existing setup owns Doom packages and
 profiles; a separate post-setup smoke check covers Doom/Ghostel/Windows GUI.
 Upstream Doctor diagnostics are not rewritten.
 
-Managed Windows desktop entry points use the accepted matching native client
-directly, reusing an existing frame. A PowerShell 7.3+ alternate editor starts the
-managed daemon only when needed, with the same singleton startup lock. A small,
-dependency-free Rust GUI executable creates that fallback with `CREATE_NO_WINDOW`;
-PowerShell's `-WindowStyle Hidden` is too late to prevent the initial console.
-The desktop registration helper builds/reuses it through the tracked Rust installer,
-so `install.ps1` owns it without a separate repair step. It forwards literal file
-arguments, captures failures and displays one startup-error dialog. Use
-absolute Windows short paths in that alternate command to avoid Windows
-emacsclient's nested-quote limitation; retain the managed PowerShell entry point
-through the GUI wrapper when short paths are unavailable. Start menu, Send to,
-Open with and folder actions share one registration helper, use the installed
-icon, and preserve file defaults.
+Windows activation uses dependency-free Rust console/GUI frontends sharing one
+implementation: `emacs`, `runemacs`, `emacsclient`, `emacsclientw`, and the stable
+`doom-launcher` GUI registration target. PowerShell functions, Nushell, external
+editor settings, Start menu, Send to, Open with, folder actions and window relaunch
+all use this policy. Frontend and icon paths stay fixed across accepted builds.
+Current-user App Paths resolves all four conventional executable names to those
+frontends, and persisted `EDITOR`/`VISUAL` points to the managed waiting client.
+The installer atomically reconciles `doom-launcher.paths` alongside the binaries
+with the accepted runtime, compiler, default server and bootstrap paths. Track
+every frontend as a required Rust package output, not only the primary binary.
+Warm activation probes and invokes the accepted native client without PowerShell.
+Only absent ordinary sessions invoke PowerShell 7.3+ with `CREATE_NO_WINDOW`, under
+the existing singleton startup lock. The ensure-only bootstrap starts no frame;
+the native frontend performs the requested open afterwards. Send bootstrap output
+to a per-launch diagnostic file beside the server file, not pipes inherited by the
+long-lived daemon; wait for PowerShell itself, not descendant handle closure.
+Surface startup errors once with the log path and diagnostic content.
+Evaluation, help/version client requests and explicit server selections must not
+start a daemon. Preserve client wait/no-wait, frame and terminal semantics.
+Only explicit no-init/batch/script or editor help/version requests select the
+standalone runtime; unsupported editor startup flags fail instead of bypassing
+managed routing. Reject alternate-editor overrides and remove inherited
+`ALTERNATE_EDITOR`; raw executables remain accessible for deliberate diagnostics.
+Desktop registration preserves file defaults and forwards literal file arguments;
+native process arguments avoid nested alternate-editor quoting entirely.
+Prepare changed shortcut contents and shell properties on an unpinned sibling,
+then overwrite the original bytes in place. Do not call shell safe-save/Commit on
+an existing managed link: the shell can follow its old file record to a `~RF*.TMP`
+backup and persist that missing path as the pin. Preserve NTFS file identity and
+test that invariant across target and metadata changes. Notify changed links
+specifically; broadcast association changes only for actual association changes,
+not window identity or ordinary link updates.
 Keep one generic current-user Start menu entry, `Doom Emacs`. Retire stock Emacs
 launch links only after registering the managed replacement. Redirect existing
 stock Desktop, Send to and taskbar shortcuts; preserve document arguments and
@@ -70,13 +89,21 @@ application pins.
 The requested desired taskbar position is now explicit: keep Doom pinned first,
 preserving all other apps' relative order. Reconcile through Windows UI Automation,
 the shell's pin/unpin controls and normal drag-and-drop, never rewriting the binary
-Taskband registry or replacing the user's pin list. Pin the registered app through
-Windows Search if it has no taskbar button; do not launch a daemon during install.
-Use stable taskbar command IDs and localized shell pin labels for Search. A receipt
-ties the verified pin metadata to the current shell; unchanged first-position pins
-must not receive input or rewrite state. Changed metadata re-pins only Doom to let
-Windows rebuild its cached icon. An unavailable interactive desktop or changed
-unrelated app order is an explicit failure, not a success-shaped fallback.
+Taskband registry or replacing the user's pin list. Do not launch a daemon merely
+to create a taskbar button during install.
+Use a read-only shell persistent-pin enumeration to snapshot membership and order
+before and after shortcut reconciliation, pinning, moving or explicit Explorer
+refresh. App buttons and
+shortcut files are not proof of persistent membership. Scope menu discovery and
+invocation to the intended button and associated popup; repeat focus/target checks
+before input and invocation. A healthy first-position pin receives no input or
+state rewrite even if its metadata changed. Never unpin/re-pin to refresh metadata.
+Search display names do not establish canonical app identity; absent buttons and
+unverifiable menus fail closed rather than targeting a similarly named result.
+The shell enumeration interface is undocumented and read-only; unsupported builds
+must fail explicitly without registry fallback. Never infer or reconstruct missing
+user pins. An unavailable desktop or changed unrelated persistent pin order is an
+explicit failure, not a success-shaped fallback.
 Set the frame's installed ICO through Emacs and its window identity through the
 Windows property store, validating the HWND's owner and Emacs window class. This
 per-frame integration does not start a daemon or change unrelated windows.
@@ -93,7 +120,8 @@ is correct. Record a successful explicit refresh against the stable managed-link
 metadata and new Explorer PID, so repeating it unchanged is a no-op. Fail rather
 than report health when managed pins exist but their buttons cannot be inspected.
 Check ownership, executable and session first; verify the new taskbar identity
-afterwards. Healthy repeated runs must not restart the shell. Never restart Emacs
+afterwards, including all unrelated persistent pins. Healthy repeated runs must not
+restart the shell. Never restart Emacs
 or manipulate unrelated pins for this migration.
 Font reconciliation checks per-user registration and live Windows family
 enumeration, not just downloaded files; activate repaired fonts and broadcast the
@@ -112,7 +140,7 @@ supplementary private-use icons. Do not change other families' encodings.
 Refresh the existing Doom font cache after new fonts are installed, or if its
 icon family cannot be resolved; unchanged installation must not reload fonts.
 Plain PowerShell `emacs` file/folder calls follow the managed daemon path;
-explicit editor flags remain available for diagnostics and batch use.
+explicit standalone opt-outs remain available for diagnostics and batch use.
 Compiler/PATH settings are process-local. Launching does
 not compare current pins with the receipt: editing build inputs must not prevent
 connecting to an existing daemon. Save/quit/start is the daemon workflow.

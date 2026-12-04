@@ -4,6 +4,8 @@ param()
 $ErrorActionPreference = 'Stop'
 $directory = Join-Path ([IO.Path]::GetTempPath()) "emacs-navigation-$([guid]::NewGuid())"
 $previousExitCode = $global:LASTEXITCODE
+$previousAlternate = $env:ALTERNATE_EDITOR
+$env:ALTERNATE_EDITOR = 'must-not-start'
 New-Item -ItemType Directory -Path $directory | Out-Null
 try {
     $client = Join-Path $directory 'emacsclient.ps1'
@@ -15,6 +17,7 @@ try {
     Copy-Item -LiteralPath "$PSScriptRoot\open-in-emacs.ps1" -Destination $runtimeDirectory
     'Unsaved buffers must not be touched.' | Set-Content -LiteralPath $file
     @'
+if ($env:ALTERNATE_EDITOR) { throw 'Navigation inherited an alternate editor.' }
 $state.calls += ,@($args)
 $global:LASTEXITCODE = 0
 if ($args -contains '--create-frame') {
@@ -42,9 +45,18 @@ if ($args -contains '--create-frame') {
                             Justification = 'Exercise the accepted-runtime fallback without a client on PATH.')]
                         [CmdletBinding()]
                         param($Name, $CommandType)
-                        if ($Name -ne 'emacsclient.exe' -or $CommandType -ne 'Application') {
+                        if ($Name -ne 'doom-launcher.exe' -or $CommandType -ne 'Application') {
                             throw 'Unexpected command discovery.'
                         }
+                        @{ Source = (Join-Path $directory 'doom-launcher.exe') }
+                    }
+                    function Join-Path {
+                        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '',
+                            Justification = 'Use the fake client script in place of its installed native sibling.')]
+                        [CmdletBinding()]
+                        param($Path, $ChildPath)
+                        if ($ChildPath -ceq 'emacsclient.exe') { return $client }
+                        Microsoft.PowerShell.Management\Join-Path $Path $ChildPath
                     }
                     & "$runtimeDirectory\open-in-emacs.ps1" -Path $file | Out-Null
                 }
@@ -60,15 +72,17 @@ if ($args -contains '--create-frame') {
             throw "Unexpected frame creation for $case"
         }
         foreach ($call in $state.calls) {
-            if ($call -notcontains '--alternate-editor=false') { throw 'Daemon fallback was not disabled.' }
+            if (@($call | Where-Object { $_ -like '--alternate-editor*' }).Count) { throw 'Navigation supplied an alternate editor.' }
             if ($call -contains '--create-frame' -and $call -notcontains '--no-wait') {
                 throw 'Frame creation must not wait for the user to close it.'
             }
+            if ($env:ALTERNATE_EDITOR -cne 'must-not-start') { throw 'Navigation leaked environment changes.' }
             if ($call[-1] -match '\(make-frame\b') { throw 'GUI creation must use the graphical client path.' }
         }
         Write-Host "PASS: Emacs navigation $case"
     }
 } finally {
     $global:LASTEXITCODE = $previousExitCode
+    $env:ALTERNATE_EDITOR = $previousAlternate
     Remove-Item -LiteralPath $directory -Recurse -Force
 }

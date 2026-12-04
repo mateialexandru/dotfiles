@@ -11,24 +11,17 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$clientArguments = @('--alternate-editor=false')
+$alternateEditor = $env:ALTERNATE_EDITOR
+try {
+$env:ALTERNATE_EDITOR = $null
+$clientArguments = @()
 if (-not $EmacsClient) {
-    $command = Get-Command emacsclient.exe -CommandType Application -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-    if ($command) {
-        $EmacsClient = $command.Source
-    } else {
-        $runtimeHelper = Join-Path $PSScriptRoot 'emacs-windows.ps1'
-        if (-not (Test-Path -LiteralPath $runtimeHelper -PathType Leaf)) {
-            throw "Emacs runtime helper is missing: $runtimeHelper"
-        }
-        . $runtimeHelper
-        $EmacsClient = (Get-DotfilesEmacsRuntime).Client
-        if (-not $env:EMACS_SERVER_FILE) {
-            $clientArguments += @('--server-file', (Join-Path $env:USERPROFILE '.config\emacs\server\server'))
-        }
-    }
+    $launcher = Get-Command doom-launcher.exe -CommandType Application -ErrorAction Stop
+    $EmacsClient = Join-Path (Split-Path $launcher.Source) 'emacsclient.exe'
+    if (-not (Test-Path -LiteralPath $EmacsClient -PathType Leaf)) { throw 'Managed Emacs client is missing. Run install.ps1.' }
 }
+$clientArguments += @('--server-file', $(if ($env:EMACS_SERVER_FILE) { $env:EMACS_SERVER_FILE }
+    else { Join-Path $env:USERPROFILE '.config\emacs\server\server' }))
 
 function ConvertTo-ElispString([string]$Value) {
     '"' + $Value.Replace('\', '\\').Replace('"', '\"').
@@ -92,3 +85,4 @@ $expression = @"
 "@
 & $EmacsClient @clientArguments --eval $expression
 if ($LASTEXITCODE -ne 0) { throw "Emacs could not open the requested $View view." }
+} finally { $env:ALTERNATE_EDITOR = $alternateEditor }

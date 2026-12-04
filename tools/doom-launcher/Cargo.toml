@@ -2,5 +2,5 @@
 name = "doom-launcher"
 version = "0.1.0"
 edition = "2021"
-description = "Console-free Windows entry point for the managed Doom daemon launcher"
+description = "Stable native Windows activation for managed Doom Emacs"
 license = "MIT"
