@@ -432,6 +432,10 @@ exit $Result
             Assert-True (($launches[0].Arguments[-2..-1] -join '|') -ceq
                 "$(Join-Path $PWD 'relative file.txt')|$fixture\folder with spaces\") 'File/folder paths were not preserved and resolved in the caller directory'
             $launches.Clear()
+            $probes.Enqueue($true)
+            Open-DotfilesEmacs -Arguments @('--', '-q')
+            Assert-True ($launches[0].Client -and $launches[0].Arguments[-1] -ceq (Join-Path $PWD '-q')) 'A literal -q filename was treated as a no-init option'
+            $launches.Clear()
             $probes.Enqueue($false)
             $failed = $false
             try { Open-DotfilesDoom -StartupTimeoutSeconds 0 } catch { $failed = $_ -match 'timed out' }
@@ -441,6 +445,12 @@ exit $Result
             $failed = $false
             try { Open-DotfilesDoom } catch { $failed = $_ -match 'Existing server did not respond' }
             Assert-True ($failed -and $launches.Count -eq 0) 'An unresponsive server triggered a duplicate daemon'
+            foreach ($option in @('-q', '-Q', '--no-init-file', '--quick')) {
+                $launches.Clear()
+                Open-DotfilesEmacs -Arguments @($option, 'a file.txt') | Out-Null
+                Assert-True ($launches.Count -eq 1 -and $launches[0].Gui -and
+                    -not $launches[0].Client -and $launches[0].Arguments[0] -ceq $option) 'Explicit no-init launch was not forwarded to the accepted GUI runtime'
+            }
             Write-Host 'PASS: Doom server reuse, cold start, readiness, explicit paths, timeout and unresponsive-server safety'
         } finally { $env:USERPROFILE = $previousProfile }
     }
@@ -449,10 +459,14 @@ exit $Result
         $programs = Join-Path $shortcutRoot 'Programs'
         $sendTo = Join-Path $shortcutRoot 'SendTo'
         $taskbar = Join-Path $shortcutRoot 'Taskbar'
+        $desktop = Join-Path $shortcutRoot 'Desktop'
         $classes = "HKCU:\Software\DotfilesEmacsTest-$([guid]::NewGuid().ToString('N'))"
+        $desktopLauncher = Join-Path $shortcutRoot 'doom launcher.exe'
         $installArguments = @{
             ProgramsDirectory = $programs; SendToDirectory = $sendTo
             TaskbarDirectory = $taskbar; ClassesRoot = $classes
+            DesktopDirectory = $desktop
+            DesktopLauncher = $desktopLauncher
         }
         $homeDirectory = Join-Path $shortcutRoot 'user home'
         $doomDirectory = Join-Path $homeDirectory '.config\emacs'
@@ -462,10 +476,12 @@ exit $Result
         $process = $null
         try {
             New-Item -ItemType Directory -Path "$shortcutRoot\scripts", (Split-Path $receiptPath),
-                $doomDirectory, "$compiler\bin", $taskbar -Force | Out-Null
+                $doomDirectory, "$compiler\bin", $taskbar, $desktop, "$programs\Emacs-30.2" -Force | Out-Null
             Copy-Item "$PSScriptRoot\install-emacs-shortcut.ps1", "$PSScriptRoot\emacs-windows.ps1",
                 "$PSScriptRoot\emacs-desktop.ps1" "$shortcutRoot\scripts"
+            . "$shortcutRoot\scripts\emacs-desktop.ps1"
             New-Item -ItemType File -Path "$compiler\bin\libgccjit-0.dll", "$doomDirectory\early-init.el" | Out-Null
+            New-Item -ItemType File -Path $desktopLauncher | Out-Null
             $env:USERPROFILE = $homeDirectory
             $shell = New-Object -ComObject WScript.Shell
             $shortcutPath = Join-Path $programs 'Doom Emacs.lnk'
@@ -473,6 +489,29 @@ exit $Result
             $pin = $shell.CreateShortcut($pinnedPath)
             $pin.TargetPath = $env:ComSpec
             $pin.Save()
+            $renamedPinPath = Join-Path $taskbar 'Doom Emacs (2).lnk'
+            $renamedPin = $shell.CreateShortcut($renamedPinPath)
+            $renamedPin.TargetPath = $env:ComSpec
+            $renamedPin.Save()
+            [Dotfiles.EmacsDesktop]::SetShortcutAppId($renamedPinPath, 'Dotfiles.DoomEmacs')
+            $unrelatedPinPath = Join-Path $taskbar 'Another editor.lnk'
+            $unrelatedPin = $shell.CreateShortcut($unrelatedPinPath)
+            $unrelatedPin.TargetPath = $env:ComSpec
+            $unrelatedPin.Save()
+            $unrelatedPinHash = (Get-FileHash -LiteralPath $unrelatedPinPath).Hash
+            $legacyMenu = Join-Path $programs 'Emacs-30.2\Emacs.lnk'
+            $legacyPin = Join-Path $taskbar 'emacs.lnk'
+            $diagnostic = Join-Path $programs 'Emacs clean.lnk'
+            $document = Join-Path $desktop 'Notes.lnk'
+            foreach ($path in @($legacyMenu, $legacyPin, $diagnostic, $document)) {
+                $link = $shell.CreateShortcut($path)
+                $link.TargetPath = 'C:\legacy\Emacs\bin\runemacs.exe'
+                if ($path -eq $diagnostic) { $link.Arguments = '-q' }
+                if ($path -eq $document) { $link.Arguments = '"C:\notes -q folder\entry.org"' }
+                $link.Save()
+                [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($link)
+            }
+            $diagnosticHash = (Get-FileHash -LiteralPath $diagnostic).Hash
             New-Item -Path "$classes\.txt\OpenWithProgids" -Force | Out-Null
             Set-ItemProperty -LiteralPath "$classes\.txt" -Name '(Default)' -Value 'Existing.Text'
             Set-ItemProperty -LiteralPath "$classes\.txt\OpenWithProgids" -Name 'Existing.Editor' -Value ''
@@ -488,7 +527,12 @@ exit $Result
                     ConvertTo-Json | Set-Content -LiteralPath $receiptPath
                 & "$shortcutRoot\scripts\install-emacs-shortcut.ps1" @installArguments
                 $shortcut = $shell.CreateShortcut($shortcutPath)
-                $configuration = Get-DotfilesDoomClientConfiguration
+                $configuration = Get-DotfilesDoomClientConfiguration -DesktopLauncher $desktopLauncher
+                Assert-True (-not (Test-Path -LiteralPath $legacyMenu)) 'Stock Emacs Start menu duplicate was not retired'
+                Assert-True ((Get-FileHash -LiteralPath $diagnostic).Hash -eq $diagnosticHash) 'Explicit -q shortcut was changed'
+                $documentLink = $shell.CreateShortcut($document)
+                Assert-True ($documentLink.TargetPath -eq $desktopLauncher -and
+                    $documentLink.Arguments -ceq (ConvertTo-DotfilesWindowsCommandLine ($configuration.DesktopArguments + @('C:\notes -q folder\entry.org')))) 'Migrated document shortcut lost its file or mistook an embedded -q for an option'
                 Assert-True ($shortcut.TargetPath -eq $configuration.Target) 'Shortcut bypasses the selected client'
                 Assert-True ($shortcut.Arguments -ceq (ConvertTo-DotfilesWindowsCommandLine $configuration.Arguments)) 'Shortcut lost the managed fallback or quoting'
                 if ($configuration.NativeClient) {
@@ -497,7 +541,8 @@ exit $Result
                 }
                 Assert-True ($shortcut.WorkingDirectory -eq $homeDirectory) 'Shortcut starts in the installer directory'
                 Assert-True ($shortcut.IconLocation -eq $configuration.IconResource) 'Shortcut did not use the installed Emacs icon'
-                foreach ($path in @($shortcutPath, (Join-Path $sendTo 'Doom Emacs.lnk'), $pinnedPath)) {
+                foreach ($path in @($shortcutPath, (Join-Path $sendTo 'Doom Emacs.lnk'), $pinnedPath, $renamedPinPath, $legacyPin)) {
+                    Assert-True ($shell.CreateShortcut($path).TargetPath -eq $configuration.Target) 'Renamed managed pin did not follow the selected launcher'
                     Assert-True ([Dotfiles.EmacsDesktop]::GetShortcutAppId($path) -ceq $configuration.AppId) `
                         'Managed shortcuts and existing taskbar pin must share the frame application identity'
                     Assert-True (-not [Dotfiles.EmacsDesktop]::SetShortcutIdentity($path,
@@ -519,11 +564,16 @@ exit $Result
                 $shortcutTime = (Get-Item -LiteralPath $shortcutPath).LastWriteTimeUtc
                 $sendTime = (Get-Item -LiteralPath (Join-Path $sendTo 'Doom Emacs.lnk')).LastWriteTimeUtc
                 $pinTime = (Get-Item -LiteralPath $pinnedPath).LastWriteTimeUtc
+                $renamedPinTime = (Get-Item -LiteralPath $renamedPinPath).LastWriteTimeUtc
+                $documentTime = (Get-Item -LiteralPath $document).LastWriteTimeUtc
                 & "$shortcutRoot\scripts\install-emacs-shortcut.ps1" @installArguments
                 Assert-True ((Get-Item -LiteralPath $shortcutPath).LastWriteTimeUtc -eq $shortcutTime -and
                     (Get-Item -LiteralPath (Join-Path $sendTo 'Doom Emacs.lnk')).LastWriteTimeUtc -eq $sendTime -and
-                    (Get-Item -LiteralPath $pinnedPath).LastWriteTimeUtc -eq $pinTime) `
+                    (Get-Item -LiteralPath $pinnedPath).LastWriteTimeUtc -eq $pinTime -and
+                    (Get-Item -LiteralPath $renamedPinPath).LastWriteTimeUtc -eq $renamedPinTime -and
+                    (Get-Item -LiteralPath $document).LastWriteTimeUtc -eq $documentTime) `
                     'Unchanged desktop reconciliation rewrote existing shortcuts'
+                Assert-True ((Get-FileHash -LiteralPath $unrelatedPinPath).Hash -eq $unrelatedPinHash) 'Desktop reconciliation changed an unrelated pin'
                 $shortcut.Arguments = 'stale shortcut'
                 $shortcut.Save()
             }
@@ -549,10 +599,10 @@ exit $Result
                     }
                     return $filesystem
                 }
-                $configuration = Get-DotfilesDoomClientConfiguration
+                $configuration = Get-DotfilesDoomClientConfiguration -DesktopLauncher $desktopLauncher
                 Assert-True (-not $configuration.NativeClient -and
-                    $configuration.Target -eq (Join-Path $PSHOME 'pwsh.exe') -and
-                    '-DoomClient' -in $configuration.Arguments) 'Unavailable short paths lost the safe managed launcher'
+                    $configuration.Target -eq $desktopLauncher -and
+                    $configuration.Arguments[0] -eq (Join-Path $PSHOME 'pwsh.exe')) 'Unavailable short paths lost the console-free managed launcher'
             }
             $argumentProbe = Join-Path $shortcutRoot 'quote probe.ps1'
             $argumentResult = Join-Path $shortcutRoot 'quote result.json'
@@ -594,8 +644,10 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot 'shortcut-refreshed') -Value '
     & {
         $profilePath = Join-Path $PSScriptRoot '..\config\shell\doom.ps1'
         $ast = [Management.Automation.Language.Parser]::ParseFile($profilePath, [ref]$null, [ref]$null)
-        $function = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'emacs' }, $true)
-        . ([scriptblock]::Create($function.Extent.Text))
+        foreach ($name in @('emacs', 'runemacs')) {
+            $function = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+            . ([scriptblock]::Create($function.Extent.Text))
+        }
         $script:DotfilesEmacsLauncher = 'Invoke-EmacsProfileProbe'
         function Invoke-EmacsProfileProbe {
             param([switch]$DoomClient, [string[]]$EmacsArguments)
@@ -607,9 +659,17 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot 'shortcut-refreshed') -Value '
         emacs '--batch' '--version'
         Assert-True (-not $script:profileLaunch.Daemon -and
             ($script:profileLaunch.Arguments -join '|') -eq '--batch|--version') 'Explicit editor flags lost direct invocation'
+        foreach ($option in @('-q', '-Q')) {
+            emacs $option
+            Assert-True (-not $script:profileLaunch.Daemon -and $script:profileLaunch.Arguments[0] -ceq $option) 'Shell no-init launch was not forwarded unchanged'
+            runemacs $option
+            Assert-True ($script:profileLaunch.Daemon -and $script:profileLaunch.Arguments[0] -ceq $option) 'GUI shell entry bypassed managed diagnostic dispatch'
+        }
         Write-Host 'PASS: PowerShell file opens reuse the daemon while explicit editor flags are preserved'
     }
 } finally {
+    [GC]::Collect()
+    [GC]::WaitForPendingFinalizers()
     Remove-Item -LiteralPath $fixture -Recurse -Force
     $global:LASTEXITCODE = $originalExit
 }

@@ -178,6 +178,10 @@ Run **`sys doom upgrade`** explicitly for Doom and package updates. On Windows i
 checks packages even when core is current, preserves package pins and detached
 core revisions, and rejects dirty core source. Updates can take several minutes
 and regenerate Doom's profile; unchanged installation does not.
+Unattended Windows upgrades suppress the browser/confirmation prompts. Package
+reconciliation permits safe branch checkouts and fast-forwards; dirty, conflicting,
+unknown, or non-converging states stop with a diagnostic instead of discarding
+changes or retrying indefinitely. Interactive upgrades retain their prompts.
 The maintained gnuplot compatibility fix is applied to build copies before
 compilation, leaving its upstream checkout clean for subsequent upgrades.
 
@@ -293,21 +297,41 @@ Offline build/launcher regressions: `.\scripts\test-build-emacs-windows.ps1`.
 
 Setup registers current-user **Doom Emacs** Start menu and **Send to** shortcuts,
 **Open with** entries, and file/folder/background context actions with the Emacs
-icon. File defaults are unchanged. The native client reuses a frame, starting the
+icon. It keeps one generic current-user Start menu entry, **Doom Emacs**, retiring
+stock Emacs launch shortcuts and redirecting existing stock Desktop, Send to and
+taskbar links to the same approved path. Explicit `-q`/`-Q` (or `--no-init-file`/
+`--quick`) shortcuts are intentional exceptions and are left alone. Stock Emacs
+installations are not uninstalled. PowerShell `emacs -q` and `runemacs -q` use the
+accepted build without Doom; ordinary opens reuse Doom. File defaults are unchanged.
+The native client reuses a frame, starting the
 accepted daemon through a singleton-locked PowerShell fallback only when needed.
-Managed shortcuts, an existing **Doom Emacs** taskbar pin, and graphical frames
-share the `Dotfiles.DoomEmacs` application identity. Each frame explicitly loads
+The installer builds a dependency-free native GUI launcher that creates this
+fallback without a console, rather than hiding PowerShell after its window opens.
+Cold startup still waits for Doom to become ready; warm native-client launches
+do not start PowerShell. Taskbar relaunch uses the same console-free wrapper.
+Managed shortcuts, existing **Doom Emacs** taskbar pins (including renamed pins),
+and graphical frames share the `Dotfiles.DoomEmacs` application identity. Each frame explicitly loads
 the installed Emacs icon. Setup also reconciles the shell's icon and relaunch
 properties on shortcuts and already-running frames, and notifies Explorer when
 a managed link changes. Merely matching application IDs is not enough to repair
-a blank taskbar icon. Setup reconciles existing managed shortcut files; it does
-not pin/unpin applications or restart Explorer. Windows can retain an older pin's
+a blank taskbar icon. Setup reconciles managed shortcut files without restarting
+Explorer or changing unrelated pins. Windows can retain an older pin's
 cached identity until the shell is refreshed, even after its shortcut is repaired.
-For that migration, run `.\install.ps1 -RefreshTaskbar`. It checks the managed pin's
-actual taskbar identity and restarts only the current user's Explorer shell when
-stale, which briefly resets the taskbar and can close Explorer folder windows.
+For that migration or a blank pinned icon, run `.\install.ps1 -RefreshTaskbar`.
+It recognizes renamed pins by application identity and reloads the current user's
+Explorer shell even when shortcut metadata is correct but its displayed icon is
+stale. This briefly resets the taskbar and can close Explorer folder windows.
 Emacs remains running. Repeating the same command with a current pin does not
-restart Explorer.
+restart Explorer: a successful refresh records the managed pin configuration and
+shell process. An uninspectable taskbar is not reported as healthy.
+Every install also keeps Doom pinned as the **first application** on the taskbar,
+moving only Doom and preserving every other app's relative order. Windows' own
+pin menu and drag-and-drop are used; the installer does not replace the pin list.
+A correct position and pin configuration are a no-op. Pinning requires an unlocked
+interactive desktop; missing shell controls fail explicitly rather than claiming success.
+If Doom is not running or pinned, setup pins the registered Start menu app through
+Windows Search without launching Emacs. Changed pin metadata is re-pinned through
+Windows so its icon cache is refreshed without restarting Explorer.
 Setup reports a managed-launcher fallback where Windows short paths are unavailable
 (ADR-024). Closing the last client leaves the daemon running; a standalone GUI
 server can also be reused without becoming a daemon. Busy/starting servers get a
@@ -317,11 +341,7 @@ Nothing starts during install or at sign-in, and no Desktop shortcut is created.
 Accepting a later build refreshes managed entries. Explicit client server arguments
 and `EMACS_SERVER_FILE` take precedence. Explorer actions live in the classic menu
 (Windows 11: **Show more options** or Shift+F10); Send to is not Windows Share.
-Repair these entries without rerunning installation or requiring administrator rights:
-
-```powershell
-.\scripts\install-emacs-shortcut.ps1
-```
+These entries are reconciled by every `.\install.ps1` run; no separate repair is required.
 
 Windows also provisions Graphviz and shfmt through WinGet. Existing working tools
 and Emacs are preserved rather than replaced. Docker formatting is not a Windows

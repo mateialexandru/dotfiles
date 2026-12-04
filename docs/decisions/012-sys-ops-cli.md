@@ -46,6 +46,12 @@ the broader `sys update` operation). The Windows wrapper preserves explicit pack
 pins and detached core revisions, refuses uncommitted Doom source changes, and
 checks packages even when the core is already current. No blanket unpin or forced
 rebuild is requested. Networked upgrade failures propagate.
+Unattended Windows upgrades suppress Doom's confirmation prompts. The Windows
+launcher loads `scripts/doom-upgrade.el` before package initialization, permitting
+only safe Straight branch checkout/creation and fast-forward
+actions in suppressed prompts, including detached package checkouts. Destructive
+or unknown actions require review; repeating an unchanged prompt fails explicitly
+rather than entering an unbounded normalization loop. Interactive prompts remain.
 Expensive Rust and Doom source-derived operations keep content fingerprints under
 `%LOCALAPPDATA%\dotfiles\install-state`; both inputs and generated outputs are
 checked, so missing or edited outputs invalidate a previous successful result.

@@ -1,0 +1,6 @@
+[package]
+name = "doom-launcher"
+version = "0.1.0"
+edition = "2021"
+description = "Console-free Windows entry point for the managed Doom daemon launcher"
+license = "MIT"

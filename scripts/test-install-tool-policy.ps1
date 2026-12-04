@@ -235,6 +235,26 @@ try {
             }
         }
         if ($scriptPath -like '*invoke-doom.ps1') {
+            $promptAssignment = $ast.Find({
+                param($node)
+                $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                $node.Left.Extent.Text -eq '$suppressPrompts'
+            }, $true)
+            Assert-True ($null -ne $promptAssignment) 'Doom unattended prompt handling not found'
+            foreach ($case in @(
+                @{ Command = 'upgrade'; Force = $false; Redirected = $true; Expected = $true },
+                @{ Command = 'upgrade'; Force = $false; Redirected = $false; Expected = $false },
+                @{ Command = 'sync'; Force = $false; Redirected = $true; Expected = $false },
+                @{ Command = 'doctor'; Force = $false; Redirected = $true; Expected = $false },
+                @{ Command = 'sync'; Force = $true; Redirected = $false; Expected = $true }
+            )) {
+                $expression = $promptAssignment.Right.Extent.Text.
+                    Replace('$Force', '$case.Force').Replace('$Command', '$case.Command').
+                    Replace('[Console]::IsInputRedirected', '$case.Redirected')
+                Assert-True ((& ([scriptblock]::Create($expression))) -eq $case.Expected) `
+                    "Incorrect Doom prompt policy for $($case.Command), redirected=$($case.Redirected), force=$($case.Force)"
+            }
+            Write-Host 'PASS: unattended upgrades suppress prompts without changing interactive or other command defaults'
             $pipeAssignment = $ast.Find({
                 param($node)
                 $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
@@ -266,6 +286,8 @@ try {
                 @{ Name = 'core-update'; Runs = 2; Calls = 'upgrade|upgrade|upgrade -p' },
                 @{ Name = 'detached'; Runs = 2; Calls = 'upgrade -p|upgrade -p' },
                 @{ Name = 'dirty'; Runs = 1; Calls = ''; Fails = $true },
+                @{ Name = 'dirty-with-args'; Runs = 1; Calls = ''; Fails = $true; Arguments = @('-p') },
+                @{ Name = 'package-args'; Runs = 1; Calls = 'upgrade -p'; Arguments = @('-p') },
                 @{ Name = 'git-error'; Runs = 1; Calls = ''; Fails = $true },
                 @{ Name = 'upgrade-error'; Runs = 1; Calls = 'upgrade'; Fails = $true },
                 @{ Name = 'package-error'; Runs = 1; Calls = 'upgrade|upgrade -p'; Fails = $true }
@@ -275,7 +297,7 @@ try {
                     function git {
                         $global:LASTEXITCODE = 0
                         if ($args -contains 'status') {
-                            if ($case.Name -eq 'dirty') { ' M bin/doom' }
+                            if ($case.Name -like 'dirty*') { ' M bin/doom' }
                             if ($case.Name -eq 'git-error') { $global:LASTEXITCODE = 128 }
                         } elseif ($args -contains 'symbolic-ref') {
                             if ($case.Name -eq 'detached') { $global:LASTEXITCODE = 1 } else { 'master' }
@@ -293,6 +315,7 @@ try {
                     }
                     $Command = 'upgrade'
                     $doomArguments = @()
+                    if ($case.Arguments) { $doomArguments = @($case.Arguments) }
                     $DoomDirectory = 'C:\DoomFixture'
                     $failure = $null
                     try {

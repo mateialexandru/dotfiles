@@ -1,6 +1,16 @@
 #Requires -Version 7.3
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\emacs-desktop.ps1"
+foreach ($name in @('', 'Doom Emacs (2) - 1 running window pinned')) {
+    $state = Get-DotfilesEmacsTaskbarButtonState -Name $name -AutomationId 'Appid: Dotfiles.DoomEmacs' -ShellProcessId 123
+    if (-not $state -or $state.Stale) { throw 'A renamed or unnamed managed taskbar button was missed.' }
+}
+$legacy = Get-DotfilesEmacsTaskbarButtonState -Name 'Doom Emacs (2) - 1 running window pinned' -AutomationId 'Appid: old' -ShellProcessId 123
+if (-not $legacy.Stale) { throw 'A renamed legacy Doom pin was not identified as stale.' }
+if (Get-DotfilesEmacsTaskbarButtonState -Name 'Emacs - 1 running window' -AutomationId 'Appid: GNU.Emacs' -ShellProcessId 123) {
+    throw 'An explicit standalone Emacs window was treated as a managed Doom pin.'
+}
+Write-Host 'PASS: renamed and unnamed Doom taskbar buttons are recognized without including standalone Emacs'
 $work = Join-Path ([IO.Path]::GetTempPath()) "dotfiles-desktop-test-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
@@ -100,14 +110,19 @@ public static class EmacsTestWindow {
 } finally { Remove-Item -LiteralPath $work -Recurse -Force }
 
 & {
-    $shellTest = @{ Stale = $false; Stops = 0; Owner = $true }
+    $shellTest = @{ Stale = $false; Stops = 0; Owner = $true; ProcessId = 876543; Fingerprint = 'first'; Invisible = $false }
+    $cacheDirectory = Join-Path ([IO.Path]::GetTempPath()) "dotfiles-taskbar-cache-$([guid]::NewGuid().ToString('N'))"
+    $statePath = Join-Path $cacheDirectory 'receipt.json'
     function Get-DotfilesEmacsTaskbarState {
-        [pscustomobject]@{ ShellProcessId = 876543; Stale = $shellTest.Stale }
+        if (-not $shellTest.Invisible) {
+            [pscustomobject]@{ ShellProcessId = $shellTest.ProcessId; Stale = $shellTest.Stale }
+        }
     }
-    function Get-DotfilesTaskbarProcessId { if ($shellTest.Stale) { 876543 } else { 876544 } }
+    function Get-DotfilesTaskbarProcessId { $shellTest.ProcessId }
+    function Get-DotfilesEmacsTaskbarFingerprint { $shellTest.Fingerprint }
     function Get-CimInstance {
         param($ClassName, $Filter, $Property, $ErrorAction)
-        if ($ClassName -ne 'Win32_Process' -or $Filter -ne 'ProcessId = 876543' -or
+        if ($ClassName -ne 'Win32_Process' -or $Filter -ne "ProcessId = $($shellTest.ProcessId)" -or
             ($Property -join ',') -ne 'ProcessId,ExecutablePath,SessionId' -or $ErrorAction -ne 'Stop') {
             throw 'Unexpected Explorer process query.'
         }
@@ -126,26 +141,46 @@ public static class EmacsTestWindow {
     }
     function Stop-Process {
         param($Id, [switch]$Force, $ErrorAction)
-        if ($Id -ne 876543 -or -not $Force -or $ErrorAction -ne 'Stop') { throw 'Unexpected process termination.' }
+        if ($Id -ne $shellTest.ProcessId -or -not $Force -or $ErrorAction -ne 'Stop') { throw 'Unexpected process termination.' }
         $shellTest.Stops++
+        $shellTest.ProcessId++
         $shellTest.Stale = $false
     }
     function Start-Process { throw 'An already-restored Explorer shell must not be started again.' }
-    Repair-DotfilesEmacsTaskbar
-    if ($shellTest.Stops) { throw 'A current pin must not restart Explorer.' }
-    $shellTest.Stale = $true
-    Repair-DotfilesEmacsTaskbar -WhatIf
-    if ($shellTest.Stops) { throw 'WhatIf must not restart Explorer.' }
-    Repair-DotfilesEmacsTaskbar
-    Repair-DotfilesEmacsTaskbar
-    if ($shellTest.Stops -ne 1) { throw 'A stale pin must refresh only once; repeated reconciliation must be a no-op.' }
-    $shellTest.Stale = $true
-    $shellTest.Owner = $false
-    $failed = $false
-    try { Repair-DotfilesEmacsTaskbar } catch {
-        if ($_.ToString() -notmatch 'outside the current user') { throw }
-        $failed = $true
+    try {
+        Repair-DotfilesEmacsTaskbar -StatePath $statePath -WhatIf
+        if ($shellTest.Stops -or (Test-Path -LiteralPath $statePath)) { throw 'WhatIf changed Explorer or saved a cache receipt.' }
+        Repair-DotfilesEmacsTaskbar -StatePath $statePath
+        $receiptTime = (Get-Item -LiteralPath $statePath).LastWriteTimeUtc
+        Repair-DotfilesEmacsTaskbar -StatePath $statePath
+        if ($shellTest.Stops -ne 1 -or (Get-Item -LiteralPath $statePath).LastWriteTimeUtc -ne $receiptTime) {
+            throw 'An explicit icon refresh must run even with a correct AppID, then become a no-op.'
+        }
+        $shellTest.Fingerprint = 'changed icon'
+        Repair-DotfilesEmacsTaskbar -StatePath $statePath
+        $shellTest.Stale = $true
+        Repair-DotfilesEmacsTaskbar -StatePath $statePath
+        if ($shellTest.Stops -ne 3) { throw 'Changed pin metadata and stale identities must invalidate the cache receipt.' }
+        $shellTest.Stale = $true
+        $shellTest.Owner = $false
+        $failed = $false
+        try { Repair-DotfilesEmacsTaskbar -StatePath $statePath } catch {
+            if ($_.ToString() -notmatch 'outside the current user') { throw }
+            $failed = $true
+        }
+        if (-not $failed -or $shellTest.Stops -ne 3) { throw 'An Explorer process owned by someone else must be left alone.' }
+        $shellTest.Invisible = $true
+        $failed = $false
+        try { Repair-DotfilesEmacsTaskbar -StatePath $statePath } catch {
+            if ($_.ToString() -notmatch 'cache health is unknown') { throw }
+            $failed = $true
+        }
+        if (-not $failed -or $shellTest.Stops -ne 3) { throw 'An uninspectable pinned taskbar was silently reported as healthy.' }
+        $shellTest.Fingerprint = $null
+        Repair-DotfilesEmacsTaskbar -StatePath $statePath
+        if ($shellTest.Stops -ne 3) { throw 'An unpinned application must not restart Explorer.' }
+        Write-Host 'PASS: explicit icon refresh, stable receipts, WhatIf, changed inputs, unknown state and shell ownership'
+    } finally {
+        if (Test-Path -LiteralPath $cacheDirectory) { Remove-Item -LiteralPath $cacheDirectory -Recurse -Force }
     }
-    if (-not $failed -or $shellTest.Stops -ne 1) { throw 'An Explorer process owned by someone else must be left alone.' }
-    Write-Host 'PASS: taskbar refresh is guarded, supports WhatIf, and leaves unchanged pins and other users alone'
 }

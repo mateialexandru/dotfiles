@@ -3,7 +3,9 @@ param(
     [string]$ProgramsDirectory = [Environment]::GetFolderPath('Programs'),
     [string]$SendToDirectory = [Environment]::GetFolderPath('SendTo'),
     [string]$TaskbarDirectory = (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'),
-    [string]$ClassesRoot = 'HKCU:\Software\Classes'
+    [string]$DesktopDirectory = [Environment]::GetFolderPath('DesktopDirectory'),
+    [string]$ClassesRoot = 'HKCU:\Software\Classes',
+    [string]$DesktopLauncher
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,28 +15,74 @@ $ErrorActionPreference = 'Stop'
 if (-not $ProgramsDirectory -or -not $SendToDirectory -or $ClassesRoot -notlike 'HKCU:\*') {
     throw 'Current-user Start menu, Send to, and registry locations are required.'
 }
-$configuration = Get-DotfilesDoomClientConfiguration
+if (-not $DesktopLauncher) {
+    . "$PSScriptRoot\install-state.ps1"
+    [void](Install-DotfilesRustTool -Name doom-launcher -ToolDirectory (Join-Path $PSScriptRoot '..\tools\doom-launcher'))
+}
+$configuration = Get-DotfilesDoomClientConfiguration -DesktopLauncher $DesktopLauncher
 $arguments = ConvertTo-DotfilesWindowsCommandLine $configuration.Arguments
 $command = ConvertTo-DotfilesWindowsCommandLine (@($configuration.Target) + $configuration.Arguments)
 $shell = New-Object -ComObject WScript.Shell
 $script:emacsIntegrationChanged = $false
 $shortcutPaths = @()
+$shortcutOverrides = @{}
+$retiredShortcuts = @()
+$canonicalShortcut = Join-Path $ProgramsDirectory 'Doom Emacs.lnk'
 foreach ($directory in @($ProgramsDirectory, $SendToDirectory)) {
     New-Item -ItemType Directory -Path $directory -Force | Out-Null
     $shortcutPaths += Join-Path $directory 'Doom Emacs.lnk'
 }
-$pinnedShortcut = Join-Path $TaskbarDirectory 'Doom Emacs.lnk'
-if (Test-Path -LiteralPath $pinnedShortcut -PathType Leaf) { $shortcutPaths += $pinnedShortcut }
-foreach ($shortcutPath in $shortcutPaths) {
+foreach ($directory in @($ProgramsDirectory, $SendToDirectory, $TaskbarDirectory, $DesktopDirectory)) {
+    if (-not $directory -or -not (Test-Path -LiteralPath $directory -PathType Container)) { continue }
+    foreach ($item in Get-ChildItem -LiteralPath $directory -Filter '*.lnk' -File -Recurse) {
+        $link = $shell.CreateShortcut($item.FullName)
+        try {
+            $oldTarget = [string]$link.TargetPath
+            $knownTarget = [IO.Path]::GetFileName($oldTarget) -in
+                @('emacs.exe', 'runemacs.exe', 'emacsclient.exe', 'emacsclientw.exe')
+            $oldArguments = [string]$link.Arguments
+        } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($link) }
+        $managed = [Dotfiles.EmacsDesktop]::GetShortcutAppId($item.FullName) -ceq $configuration.AppId
+        if (-not ($knownTarget -or $managed -or $item.Name -eq 'Doom Emacs.lnk')) { continue }
+        $parsed = @([Dotfiles.EmacsDesktop]::ParseArguments($oldArguments))
+        if ($managed) {
+            $parsed = if ($oldTarget -eq $configuration.DesktopLauncher -or
+                [IO.Path]::GetFileName($oldTarget) -eq 'doom-launcher.exe') {
+                @($parsed | Select-Object -Skip 2)
+            } else { @() }
+        }
+        if (Test-DotfilesEmacsNoInitArguments -Arguments $parsed) { continue }
+        if ($directory -eq $ProgramsDirectory -and $item.FullName -ne $canonicalShortcut -and
+            (($managed -and -not $parsed.Count) -or
+                $item.Name -match '^(?:GNU |Doom )?Emacs(?:\s*Client)?(?: \(\d+\))?\.lnk$')) {
+            $retiredShortcuts += $item.FullName
+            continue
+        }
+        $shortcutPaths += $item.FullName
+        if ($parsed.Count) {
+            $shortcutOverrides[$item.FullName] = @{
+                Target = $configuration.DesktopLauncher
+                Arguments = ConvertTo-DotfilesWindowsCommandLine ($configuration.DesktopArguments + $parsed)
+            }
+        }
+    }
+}
+foreach ($shortcutPath in @($shortcutPaths | Select-Object -Unique)) {
+    $target = $configuration.Target
+    $shortcutArguments = $arguments
+    if ($shortcutOverrides.ContainsKey($shortcutPath)) {
+        $target = $shortcutOverrides[$shortcutPath].Target
+        $shortcutArguments = $shortcutOverrides[$shortcutPath].Arguments
+    }
     $shortcut = $shell.CreateShortcut($shortcutPath)
     $changed = $false
     if (-not ((Test-Path -LiteralPath $shortcutPath) -and
-        $shortcut.TargetPath -eq $configuration.Target -and $shortcut.Arguments -ceq $arguments -and
+        $shortcut.TargetPath -eq $target -and $shortcut.Arguments -ceq $shortcutArguments -and
         $shortcut.WorkingDirectory -eq $env:USERPROFILE -and
         $shortcut.IconLocation -eq $configuration.IconResource -and
         $shortcut.Description -ceq 'Reuse Doom Emacs, starting a daemon if needed')) {
-        $shortcut.TargetPath = $configuration.Target
-        $shortcut.Arguments = $arguments
+        $shortcut.TargetPath = $target
+        $shortcut.Arguments = $shortcutArguments
         $shortcut.WorkingDirectory = $env:USERPROFILE
         $shortcut.IconLocation = $configuration.IconResource
         $shortcut.Description = 'Reuse Doom Emacs, starting a daemon if needed'
@@ -121,10 +169,16 @@ namespace Dotfiles {
 }
 '@
 }
+foreach ($path in $retiredShortcuts) {
+    Remove-Item -LiteralPath $path -Force -ErrorAction Stop
+    [Dotfiles.EmacsDesktop]::NotifyShortcutDeleted($path)
+    $script:emacsIntegrationChanged = $true
+    Write-Host "Retired duplicate Emacs Start menu entry: $path" -ForegroundColor Gray
+}
 if ($script:emacsIntegrationChanged) {
     [Dotfiles.EmacsShellNotifications]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
 }
-$mode = if ($configuration.NativeClient) { 'native client; PowerShell only for cold startup' } else {
-    'managed PowerShell client; Windows short paths unavailable'
+$mode = if ($configuration.NativeClient) { 'native client; console-free cold startup' } else {
+    'console-free managed client; Windows short paths unavailable'
 }
 Write-Host "Doom Emacs Start menu, Send to, Open with, and folder actions ready ($mode)." -ForegroundColor Green

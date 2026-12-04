@@ -81,5 +81,8 @@ if ($RefreshTaskbar) {
     Repair-DotfilesEmacsTaskbar
 }
 
+Write-Host "`n--- Doom taskbar position ---" -ForegroundColor Cyan
+& (Join-Path $scriptsDir 'install-emacs-taskbar.ps1')
+
 Write-Host "`nDotfiles installation complete!" -ForegroundColor Green
 Write-Host "Run 'sys check' to verify everything is working." -ForegroundColor Gray

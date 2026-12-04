@@ -80,31 +80,30 @@ print(json.dumps({"executable": sys.executable, "version": ".".join(map(str, sys
 '@
     $candidates = if ($Python) { @($Python) } else { @('python.exe', 'py.exe') }
     foreach ($candidate in $candidates) {
-        $command = Get-Command $candidate -CommandType Application -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-        if (-not $command) { continue }
-        if ($command.Name -eq 'python.exe' -and
-            $command.Source -like '*\Microsoft\WindowsApps\python.exe') { continue }
-        $arguments = @(if ($command.Name -eq 'py.exe') { '-3' })
-        $result = Invoke-DotfilesPythonProbe -FilePath $command.Source -Arguments (@($arguments) + @('-I', '-c', $probe))
-        if ($result.ExitCode -ne 0) {
-            if ($Python) { throw "Incompatible Python $Python (exit $($result.ExitCode)): $($result.StdErr)" }
-            Write-Warning "Skipping incompatible Python $($command.Source) (exit $($result.ExitCode)): $($result.StdErr)"
-            continue
+        foreach ($command in @(Get-Command $candidate -CommandType Application -All -ErrorAction SilentlyContinue)) {
+            if ($command.Name -eq 'python.exe' -and
+                $command.Source -like '*\Microsoft\WindowsApps\python.exe') { continue }
+            $arguments = @(if ($command.Name -eq 'py.exe') { '-3' })
+            $result = Invoke-DotfilesPythonProbe -FilePath $command.Source -Arguments (@($arguments) + @('-I', '-c', $probe))
+            if ($result.ExitCode -ne 0) {
+                if ($Python) { throw "Incompatible Python $Python (exit $($result.ExitCode)): $($result.StdErr)" }
+                Write-Warning "Skipping incompatible Python $($command.Source) (exit $($result.ExitCode)): $($result.StdErr)"
+                continue
+            }
+            $runtime = $result.StdOut | ConvertFrom-Json
+            if (-not $runtime.executable -or
+                -not (Test-Path -LiteralPath $runtime.executable -PathType Leaf)) {
+                throw 'Python reported a missing executable.'
+            }
+            $signature = Get-AuthenticodeSignature -LiteralPath $runtime.executable
+            if ($signature.Status -ne 'Valid' -or
+                $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)O=Python Software Foundation(?:,|$)') {
+                if ($Python) { throw "Python is not signed by the Python Software Foundation: $($runtime.executable)" }
+                Write-Verbose "Skipping Python without a valid PSF signature: $($runtime.executable)"
+                continue
+            }
+            return $runtime
         }
-        $runtime = $result.StdOut | ConvertFrom-Json
-        if (-not $runtime.executable -or
-            -not (Test-Path -LiteralPath $runtime.executable -PathType Leaf)) {
-            throw 'Python reported a missing executable.'
-        }
-        $signature = Get-AuthenticodeSignature -LiteralPath $runtime.executable
-        if ($signature.Status -ne 'Valid' -or
-            $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)O=Python Software Foundation(?:,|$)') {
-            if ($Python) { throw "Python is not signed by the Python Software Foundation: $($runtime.executable)" }
-            Write-Verbose "Skipping Python without a valid PSF signature: $($runtime.executable)"
-            continue
-        }
-        return $runtime
     }
     if ($AllowMissing -and -not $Python) { return $null }
     throw 'Official 64-bit CPython 3.12+ is required. Run dotfiles scripts\install-python-runtime.ps1 -AllowDownloads, or supply -Python with a PSF-signed interpreter.'

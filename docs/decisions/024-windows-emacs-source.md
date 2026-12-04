@@ -38,23 +38,60 @@ Upstream Doctor diagnostics are not rewritten.
 
 Managed Windows desktop entry points use the accepted matching native client
 directly, reusing an existing frame. A PowerShell 7.3+ alternate editor starts the
-managed daemon only when needed, with the same singleton startup lock. Use
+managed daemon only when needed, with the same singleton startup lock. A small,
+dependency-free Rust GUI executable creates that fallback with `CREATE_NO_WINDOW`;
+PowerShell's `-WindowStyle Hidden` is too late to prevent the initial console.
+The desktop registration helper builds/reuses it through the tracked Rust installer,
+so `install.ps1` owns it without a separate repair step. It forwards literal file
+arguments, captures failures and displays one startup-error dialog. Use
 absolute Windows short paths in that alternate command to avoid Windows
 emacsclient's nested-quote limitation; retain the managed PowerShell entry point
-when short paths are unavailable. Start menu, Send to, Open with and folder actions
-share one registration helper, use the installed icon, and preserve file defaults.
+through the GUI wrapper when short paths are unavailable. Start menu, Send to,
+Open with and folder actions share one registration helper, use the installed
+icon, and preserve file defaults.
+Keep one generic current-user Start menu entry, `Doom Emacs`. Retire stock Emacs
+launch links only after registering the managed replacement. Redirect existing
+stock Desktop, Send to and taskbar shortcuts; preserve document arguments and
+unrelated applications. Parse Windows shortcut arguments with `CommandLineToArgvW`,
+not substring matching. Explicit `-q`/`-Q`, `--no-init-file` and `--quick` shortcuts
+remain opt-outs; a quoted filename containing `-q` is not an opt-out. The managed
+GUI bridge and PowerShell `emacs`/`runemacs` preserve these options against the
+accepted runtime without contacting or starting the Doom daemon. Explicit batch
+and diagnostic modes remain available; do not uninstall stock distributions or
+modify machine-wide shortcuts as part of this current-user reconciliation.
+Connection probes unset `ALTERNATE_EDITOR` and omit alternate-editor arguments.
+On Windows, `--alternate-editor=false` can hide a refused connection behind a
+zero exit code; it is not a reliable way to disable fallback.
 Shortcuts and Windows frames share the explicit `Dotfiles.DoomEmacs` AppUserModelID;
-reconcile an existing managed taskbar pin as well as Start menu and Send to links.
+reconcile existing managed taskbar pins by AppUserModelID, regardless of filename,
+as well as the canonical Doom pin, Start menu and Send to links. Preserve pinning
+choices for unrelated apps; do not create duplicate Doom pins or alter unrelated
+application pins.
+The requested desired taskbar position is now explicit: keep Doom pinned first,
+preserving all other apps' relative order. Reconcile through Windows UI Automation,
+the shell's pin/unpin controls and normal drag-and-drop, never rewriting the binary
+Taskband registry or replacing the user's pin list. Pin the registered app through
+Windows Search if it has no taskbar button; do not launch a daemon during install.
+Use stable taskbar command IDs and localized shell pin labels for Search. A receipt
+ties the verified pin metadata to the current shell; unchanged first-position pins
+must not receive input or rewrite state. Changed metadata re-pins only Doom to let
+Windows rebuild its cached icon. An unavailable interactive desktop or changed
+unrelated app order is an explicit failure, not a success-shaped fallback.
 Set the frame's installed ICO through Emacs and its window identity through the
 Windows property store, validating the HWND's owner and Emacs window class. This
 per-frame integration does not start a daemon or change unrelated windows.
 Reconcile the same shell icon, display name, and relaunch properties on existing
 frames during installation; set them before the AppUserModelID. Use the compact
-managed PowerShell relaunch command, not the longer expanded native-client
+native GUI-wrapper relaunch command, not the longer expanded native-client
 command, which exceeds the window property store's string limit. Notify Explorer
 of changed links specifically, without restarting it or clearing unrelated caches.
 An explicit `install.ps1 -RefreshTaskbar` may restart only the current user's
-interactive Explorer shell if its visible managed pin retains an obsolete identity.
+interactive Explorer shell to reconcile a stale pinned identity or icon. Match
+buttons by AppUserModelID before labels; include Explorer-renamed `(2)` labels
+when finding legacy identities. Correct metadata does not prove a rendered icon
+is correct. Record a successful explicit refresh against the stable managed-link
+metadata and new Explorer PID, so repeating it unchanged is a no-op. Fail rather
+than report health when managed pins exist but their buttons cannot be inspected.
 Check ownership, executable and session first; verify the new taskbar identity
 afterwards. Healthy repeated runs must not restart the shell. Never restart Emacs
 or manipulate unrelated pins for this migration.

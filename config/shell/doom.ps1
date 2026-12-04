@@ -16,6 +16,7 @@ function emacs {
 }
 function emacsclient { & $script:DotfilesEmacsLauncher -Client -EmacsArguments @($args) }
 function emacsclientw { & $script:DotfilesEmacsLauncher -Client -Gui -EmacsArguments @($args) }
+function runemacs { & $script:DotfilesEmacsLauncher -DoomClient -EmacsArguments @($args) }
 
 function dsync {
     <#

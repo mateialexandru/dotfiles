@@ -147,6 +147,63 @@ if ($args[0] -eq 'install') {
         }
         Write-Host "PASS: runtime $case"
     }
+    foreach ($case in @('later-signed-runtime', 'explicit-unsigned-runtime')) {
+        & {
+            . "$PSScriptRoot\python-windows.ps1"
+            $bundled = 'C:\Bundled Python\python.exe'
+            $official = 'C:\Official Python\python.exe'
+            $state = @{ probes = @() }
+            function Get-Command {
+                [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '',
+                    Justification = 'Exercise PATH precedence without depending on installed interpreters.')]
+                [OutputType([hashtable])]
+                [CmdletBinding()]
+                param($Name, $CommandType, [switch]$All)
+                if ($CommandType -ne 'Application') { throw 'Only native applications may be resolved.' }
+                if ($Name -eq 'python.exe') {
+                    @{ Name = 'python.exe'; Source = $bundled }
+                    if ($All) { @{ Name = 'python.exe'; Source = $official } }
+                } elseif ($Name -eq $bundled) {
+                    @{ Name = 'python.exe'; Source = $bundled }
+                } elseif ($Name -ne 'py.exe') {
+                    throw "Unexpected interpreter lookup: $Name"
+                }
+            }
+            function Invoke-DotfilesPythonProbe {
+                param($FilePath, $Arguments)
+                if ($Arguments -notcontains '-I') { throw 'Runtime probes must remain isolated.' }
+                $state.probes += $FilePath
+                @{ ExitCode = 0; StdOut = (@{ executable = $FilePath; version = '3.12.10' } | ConvertTo-Json); StdErr = '' }
+            }
+            function Test-Path {
+                [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '',
+                    Justification = 'Keep runtime discovery independent of fixture filesystem paths.')]
+                param($LiteralPath, $PathType)
+                $PathType -eq 'Leaf' -and $LiteralPath -in @($bundled, $official)
+            }
+            function Get-AuthenticodeSignature {
+                [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '',
+                    Justification = 'Return fixture publisher metadata without inspecting real executables.')]
+                param($LiteralPath)
+                @{ Status = if ($LiteralPath -eq $official) { 'Valid' } else { 'NotSigned' }
+                   SignerCertificate = @{ Subject = 'O=Python Software Foundation, CN=Python Software Foundation' } }
+            }
+            if ($case -eq 'later-signed-runtime') {
+                $runtime = Get-DotfilesPython
+                if ($runtime.executable -ne $official -or ($state.probes -join '|') -ne "$bundled|$official") {
+                    throw 'Discovery did not select the later signed Python from PATH.'
+                }
+            } else {
+                $failure = $null
+                try { $null = Get-DotfilesPython -Python $bundled } catch { $failure = $_ }
+                if (-not $failure -or $failure.Exception.Message -notlike '*not signed*' -or
+                    ($state.probes -join '|') -ne $bundled) {
+                    throw 'An explicit unsigned interpreter must fail without falling back.'
+                }
+            }
+        }
+        Write-Host "PASS: runtime discovery $case"
+    }
     $doctor = [Management.Automation.Language.Parser]::ParseFile(
         (Join-Path $PSScriptRoot 'doctor.ps1'), [ref]$tokens, [ref]$errors)
     if ($errors.Count) { throw ($errors -join "`n") }

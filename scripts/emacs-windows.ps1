@@ -3,6 +3,7 @@ param(
     [switch]$Client,
     [switch]$Gui,
     [switch]$DoomClient,
+    [switch]$NoErrorDialog,
     [string[]]$EmacsArguments = @()
 )
 
@@ -89,7 +90,8 @@ function Invoke-DotfilesDoomClient {
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     [void]$start.Environment.Remove('ALTERNATE_EDITOR')
-    foreach ($argument in @('--alternate-editor=false', '--server-file', $ServerFile, '--eval', $Expression)) {
+    # Windows can report success after a failing alternate editor; omit fallback entirely.
+    foreach ($argument in @('--server-file', $ServerFile, '--eval', $Expression)) {
         $start.ArgumentList.Add($argument)
     }
     $process = [Diagnostics.Process]::Start($start)
@@ -180,7 +182,32 @@ function ConvertTo-DotfilesWindowsCommandLine {
     })) -join ' '
 }
 
+function Test-DotfilesEmacsNoInitArguments {
+    param([string[]]$Arguments)
+    foreach ($argument in $Arguments) {
+        if ($argument -ceq '--') { break }
+        if ($argument -cin @('-q', '-Q', '--no-init-file', '--quick')) { return $true }
+    }
+    return $false
+}
+
+function Open-DotfilesEmacs {
+    param([string[]]$Arguments)
+    $files = @()
+    $literal = $false
+    foreach ($argument in $Arguments) {
+        if (-not $literal -and $argument -ceq '--') { $literal = $true; continue }
+        if (-not $literal -and $argument.StartsWith('-')) {
+            Invoke-DotfilesEmacs -Gui -Arguments $Arguments
+            return
+        }
+        $files += $argument
+    }
+    Open-DotfilesDoom -Paths $files
+}
+
 function Get-DotfilesDoomClientConfiguration {
+    param([string]$DesktopLauncher)
     $runtime = Get-DotfilesEmacsRuntime
     foreach ($client in @($runtime.Client, $runtime.GuiClient)) {
         if (-not (Test-Path -LiteralPath $client -PathType Leaf)) {
@@ -193,19 +220,28 @@ function Get-DotfilesDoomClientConfiguration {
     }
     $powershell = Join-Path $PSHOME 'pwsh.exe'
     $launcher = Join-Path $PSScriptRoot 'emacs-windows.ps1'
+    if (-not $DesktopLauncher) {
+        $command = Get-Command doom-launcher.exe -CommandType Application -ErrorAction SilentlyContinue
+        if ($command) { $DesktopLauncher = $command.Source }
+    }
+    if (-not $DesktopLauncher -or -not (Test-Path -LiteralPath $DesktopLauncher -PathType Leaf)) {
+        throw 'The console-free Doom launcher is missing. Run install.ps1.'
+    }
     $filesystem = New-Object -ComObject Scripting.FileSystemObject
+    $shortDesktopLauncher = $filesystem.GetFile($DesktopLauncher).ShortPath
     $shortPowerShell = $filesystem.GetFile($powershell).ShortPath
     $shortLauncher = $filesystem.GetFile($launcher).ShortPath
     # Windows emacsclient cannot safely nest quoted paths in its alternate-editor command.
-    $nativeClient = $shortPowerShell -notmatch '\s' -and $shortLauncher -notmatch '\s'
+    $nativeClient = $shortDesktopLauncher -notmatch '\s' -and
+        $shortPowerShell -notmatch '\s' -and $shortLauncher -notmatch '\s'
     if ($nativeClient) {
         $target = $runtime.GuiClient
-        $fallback = "$shortPowerShell -NoLogo -NoProfile -WindowStyle Hidden -File $shortLauncher -DoomClient"
+        $fallback = "$shortDesktopLauncher $shortPowerShell $shortLauncher"
         $arguments = @('--server-file', "$doom\server\server", '--alternate-editor', $fallback,
             '--reuse-frame', '--no-wait', '--')
     } else {
-        $target = $powershell
-        $arguments = @('-NoLogo', '-NoProfile', '-WindowStyle', 'Hidden', '-File', $launcher, '-DoomClient')
+        $target = $DesktopLauncher
+        $arguments = @($powershell, $launcher)
     }
     $icon = Join-Path (Split-Path (Split-Path $runtime.Executable)) 'share\icons\hicolor\scalable\apps\emacs.ico'
     if (-not (Test-Path -LiteralPath $icon -PathType Leaf)) { $icon = $runtime.Executable }
@@ -216,9 +252,11 @@ function Get-DotfilesDoomClientConfiguration {
         IconResource = "$($filesystem.GetFile($icon).ShortPath),0"
         AppId = 'Dotfiles.DoomEmacs'
         RelaunchCommand = ConvertTo-DotfilesWindowsCommandLine @(
-            $shortPowerShell, '-NoLogo', '-NoProfile', '-WindowStyle', 'Hidden', '-File', $shortLauncher, '-DoomClient'
+            $shortDesktopLauncher, $shortPowerShell, $shortLauncher
         )
         NativeClient = $nativeClient
+        DesktopLauncher = $DesktopLauncher
+        DesktopArguments = @($powershell, $launcher)
     }
 }
 
@@ -243,10 +281,12 @@ function Get-DotfilesProcessPath {
 if ($MyInvocation.InvocationName -ne '.') {
     $ErrorActionPreference = 'Stop'
     if ($DoomClient) {
-        try { Open-DotfilesDoom -Paths (@($EmacsArguments) + @($args)) }
+        try { Open-DotfilesEmacs -Arguments (@($EmacsArguments) + @($args)) }
         catch {
-            Add-Type -AssemblyName System.Windows.Forms
-            [void][System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Doom Emacs', 'OK', 'Error')
+            if (-not $NoErrorDialog) {
+                Add-Type -AssemblyName System.Windows.Forms
+                [void][System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Doom Emacs', 'OK', 'Error')
+            }
             throw
         }
     } else {
