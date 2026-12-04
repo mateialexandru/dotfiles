@@ -165,21 +165,22 @@ try {
                 function Get-DotfilesFontFamily { $availableFonts }
                 $Quiet = $true
                 foreach ($case in @(
-                    @{ Fonts = @('Inter', 'Symbols Nerd Font Mono', 'JetBrainsMono NF'); Fails = 0 },
-                    @{ Fonts = @('Inter', 'Symbols Nerd Font Mono', 'JetBrainsMono Nerd Font'); Fails = 0 },
-                    @{ Fonts = @('Inter', 'JetBrainsMono NF'); Fails = 1 },
-                    @{ Fonts = @('Symbols Nerd Font Mono', 'JetBrainsMono NF'); Fails = 1 },
-                    @{ Fonts = @('Inter', 'Symbols Nerd Font Mono'); Fails = 1 },
-                    @{ Fonts = @(); Fails = 3 }
+                    @{ Fonts = @('Inter', 'Symbols Nerd Font Mono', 'JetBrainsMono NF', 'Cascadia Code NF'); Fails = 0 },
+                    @{ Fonts = @('Inter', 'Symbols Nerd Font Mono', 'JetBrainsMono Nerd Font', 'Cascadia Code NF'); Fails = 0 },
+                    @{ Fonts = @('Inter', 'JetBrainsMono NF', 'Cascadia Code NF'); Fails = 1 },
+                    @{ Fonts = @('Symbols Nerd Font Mono', 'JetBrainsMono NF', 'Cascadia Code NF'); Fails = 1 },
+                    @{ Fonts = @('Inter', 'Symbols Nerd Font Mono', 'Cascadia Code NF'); Fails = 1 },
+                    @{ Fonts = @('Inter', 'Symbols Nerd Font Mono', 'JetBrainsMono NF', 'CaskaydiaCove NF'); Fails = 1 },
+                    @{ Fonts = @(); Fails = 4 }
                 )) {
                     $availableFonts = $case.Fonts
                     $script:passed = 0
                     $script:failed = 0
                     Test-RequiredFonts
-                    Assert-True ($script:failed -eq $case.Fails -and $script:passed -eq (3 - $case.Fails)) `
+                    Assert-True ($script:failed -eq $case.Fails -and $script:passed -eq (4 - $case.Fails)) `
                         'Doctor must fail for missing baseline font families, accepting Windows Nerd Font aliases.'
                 }
-                Write-Host 'PASS: doctor detects missing UI, icon, and coding fonts rather than trusting downloaded files'
+                Write-Host 'PASS: doctor detects missing UI, icon, coding, and exact Terminal fonts rather than trusting downloaded files'
             }
             $definition = $ast.Find({
                 param($node)

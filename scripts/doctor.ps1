@@ -425,6 +425,7 @@ function Test-RequiredFonts {
     $fontFamilies = @(Get-DotfilesFontFamily)
     foreach ($font in @(
         @{ Name = 'Inter'; Families = @('Inter') },
+        @{ Name = 'Windows Terminal font'; Families = @('Cascadia Code NF') },
         @{ Name = 'Doom icon font'; Families = @('Symbols Nerd Font Mono') },
         @{ Name = 'JetBrains Mono Nerd Font'; Families = @('JetBrainsMono NF', 'JetBrainsMono Nerd Font') }
     )) {

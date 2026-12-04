@@ -99,6 +99,9 @@ if (Test-Path $plantumlJar) {
 Write-Host "`nInstalling Inter font..." -ForegroundColor Cyan
 & "$PSScriptRoot\install-inter-font.ps1"
 
+Write-Host "`nInstalling Windows Terminal font..." -ForegroundColor Cyan
+& "$PSScriptRoot\install-terminal-font.ps1"
+
 Write-Host "`nInstalling Doom icon font and optional font presets..." -ForegroundColor Cyan
 & "$PSScriptRoot\install-fonts-windows.ps1"
 

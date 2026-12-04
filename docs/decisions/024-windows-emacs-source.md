@@ -99,7 +99,10 @@ Font reconciliation checks per-user registration and live Windows family
 enumeration, not just downloaded files; activate repaired fonts and broadcast the
 change. Install Symbols Nerd Font Mono explicitly for nerd-icons; patched coding
 fonts do not substitute for its configured family. Doctor checks UI, coding, and
-icon font families separately.
+icon font families separately. Windows Terminal additionally requires Microsoft's
+exact `Cascadia Code NF` family, not Nerd Fonts' `CaskaydiaCove NF`. Reconcile its
+four static TTF faces from a checksum-pinned Microsoft archive for the current
+user, preserving working external installations and Terminal settings.
 Map Nerd Font private-use ranges explicitly with the `iso10646-1` registry:
 otherwise Emacs treats a registry-less fontset entry as ASCII and excludes these
 glyphs despite the font being installed. Check real BMP and supplementary glyphs,

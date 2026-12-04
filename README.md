@@ -245,6 +245,15 @@ PSResourceGet priority order), excluding container registries. It does not add
 PSGallery, change repository trust, or fall back to another source after a
 download failure. Feed failures remain fatal rather than silently dropping
 notification support.
+
+Windows installation also reconciles Microsoft's **Cascadia Code NF** for Windows
+Terminal from a checksum-pinned upstream archive. This is a different family from
+**CaskaydiaCove NF** supplied by Nerd Fonts. Missing regular, bold, italic, and
+bold-italic faces are installed for the current user; existing files with missing
+or stale registration are repaired without downloading them again. Unchanged
+runs are no-ops, and Terminal settings are not modified. Reopen Terminal after
+installation if it was already running. `sys check` verifies the exact family.
+
 The Doom font presets are installed for the current user from their upstream
 font archives; only matching font files are extracted, and fonts already
 available on the machine are reused. macOS uses
@@ -480,6 +489,8 @@ Offline repeat-run checks (including 1,000 unchanged operations):
 `pwsh -NoProfile -File scripts\test-install-state.ps1`.
 Offline font-archive checks:
 `pwsh -NoProfile -File scripts\test-install-fonts-windows.ps1`.
+Offline Windows Terminal font reconciliation checks:
+`pwsh -NoProfile -File scripts\test-terminal-font.ps1`.
 Offline Ruff package-manager delegation checks:
 `pwsh -NoProfile -File scripts\test-install-ruff-windows.ps1`.
 Offline Windows Ghostel compilation checks:
