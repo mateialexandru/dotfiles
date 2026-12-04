@@ -55,6 +55,17 @@ compiler pipeline are disabled rather than replaced with a custom renderer.
 Dotfiles does not patch Emacs internals or intercept Ghostel native loading.
 Upstream security updates remain necessary.
 
+macOS amendment (2026-12-03): use the already-provisioned Pandoc as Markdown's
+compiler with raw HTML disabled, and send preview commands to EWW rather than
+an external browser. EWW does not run page JavaScript. Keep the stock fallback
+compiler list empty and `+grip` disabled. Windows and Linux retain the earlier
+disabled-preview policy.
+
+[Doom modules PR #110](https://github.com/doomemacs/modules/pull/110) tracks
+the upstream doctor fix for an intentionally empty compiler list. After it is
+merged and included in this repo's Doom version, recheck the Windows/Linux
+doctor output and update the README note.
+
 Both uv and uvx must be at least 0.13.4; a working
 but vulnerable version is not considered satisfied. A stale standard local
 copy can be retired with rollback only if a patched WinGet copy already exists.
@@ -85,8 +96,10 @@ uv still performs its normal discovery and honors project version requests.
 Machine-wide stale PATH entries are not silently rewritten by the bootstrap.
 
 **uv owns Python dependency resolution and, outside Windows, runtime downloads. Global Python
-language tools are limited to the two that must run outside a project. ruff is the
-single style/lint binary.**
+editor tools are Pyright and Ruff; Ruff is the single style/lint binary. On
+macOS/Linux, Pipenv and the maintained nose-py3 fork provide optional commands
+already exposed by Doom's Python module. They do not replace project-local test
+dependencies.**
 
 ### Environments: the `+uv` module flag
 
@@ -135,6 +148,13 @@ plus an lsp-mode priority setting.
 `python-pytest-executable` is set to `"uv run pytest"`. uv resolves the project venv itself,
 so `SPC m t a` works from any buffer without the venv being active in the Emacs process, and
 pytest comes from the project's own lockfile at the project's own pinned version.
+
+The Unix installer also provides `pipenv` and `nosetests` through isolated uv
+tools because Doom's default Python module exposes both commands. `nose-py3`
+provides the latter; original nose is unmaintained. These global commands are
+for Pipenv and legacy nose projects. They do not see a uv project's dependencies,
+so uv projects continue to use `uv run pytest`. The installer's
+`--no-uv-downloads` switch skips missing optional commands.
 
 ### Editor integration: lean on what already exists
 

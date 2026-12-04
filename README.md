@@ -140,6 +140,13 @@ Working versions from either manager are checked and reused. Use
 `--no-uv-downloads` to require both tools beforehand (retained for compatibility),
 or `--pyright-version VERSION` / `--ruff-version VERSION` to pin a missing tool.
 Gnuplot is included in the normal Homebrew baseline.
+The macOS/Linux installer also adds isolated Pipenv and nose-py3 commands for
+Doom's optional Python integrations; uv projects continue to run their own
+locked pytest with `uv run pytest`. `--no-uv-downloads` skips these optional
+tool installs.
+On macOS, the installer also installs Zig and Pandoc through Homebrew and a
+checksum-pinned Symbola 10.24 font from Fedora's package archive into
+`~/Library/Fonts`. Existing Symbola installations are reused.
 
 Bootstraps prerequisites (Git, Curl, Unzip), clones the repo to `~/Source/dotfiles`, then installs Homebrew, Doom Emacs and its dependencies. Doom's official Ghostel module provides modern terminal emulation through `libghostty-vt`; macOS installation also provisions its pinned native module automatically. On macOS, the installer sets up `emacs-plus@31` as a daemon + `Emacs Client.app`. It also builds the `hack` worktree tool and the cross-platform `sys` operations CLI, installs the Docker CLI and Compose plugin without Docker Desktop or a local daemon (ADR-025), appends a `Host *.ts.net` SSH ControlMaster block to `~/.ssh/config` so TRAMP and the Emacs remote-terminal workflow reconnect fast to tailnet hosts (see ADR-011), and links `config/git/ignore` to `~/.config/git/ignore`. On macOS it installs the optional local LLM layer unless `--skip-llm` is supplied.
 
@@ -346,12 +353,15 @@ These entries are reconciled by every `.\install.ps1` run; no separate repair is
 Windows also provisions Graphviz and shfmt through WinGet. Existing working tools
 and Emacs are preserved rather than replaced. Docker formatting is not a Windows
 installation requirement; enabling the Docker module does not install a formatter.
-Markdown browser preview is disabled: Doom's `+grip` flag is off and
-`+markdown-compile-functions` is empty, so it cannot silently fall back to
-another HTML renderer. The same compiler setting disables the built-in HTML
-export pipeline. Ordinary Markdown editing is unchanged. Doctor reports the
-missing enabled compiler as a warning; this is intentional until a maintained
-safe preview backend is selected. There is no dotfiles-owned renderer or HTTP server.
+On macOS, `install.sh` provides Pandoc for Markdown compilation. `SPC m p`
+previews through EWW inside Emacs; Pandoc ignores raw HTML in the Markdown
+source, and EWW does not execute JavaScript. Doom's `+grip` flag stays off.
+On Windows and Linux, browser preview and the stock HTML compiler remain
+disabled; ordinary Markdown editing is unchanged. Doctor reports the missing
+compiler there as an intentional warning. There is no dotfiles-owned renderer
+or HTTP server. Track [Doom modules PR #110](https://github.com/doomemacs/modules/pull/110);
+once it lands in the Doom version used here, recheck `sys doom doctor` and
+remove the expected-warning note.
 
 On Windows, local builds use standard Emacs compilation because the pinned
 Ghostel compilation backend requires `/bin/sh` and Unix PTYs. The workaround

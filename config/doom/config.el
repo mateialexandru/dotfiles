@@ -987,8 +987,22 @@ Renames the .excalidraw source and both SVG exports."
 (setq ghostel-module-directory (expand-file-name "ghostel/" doom-data-dir)
       ghostel-module-auto-install 'ask)
 
-;; Disable the stock HTML compiler too, rather than falling back from Grip.
+;; Keep the stock compiler disabled on platforms without a safe preview path.
 (setq +markdown-compile-functions nil)
+
+(defun my/markdown-preview-in-eww-a (preview &rest args)
+  "Show compiled Markdown in EWW, which does not execute page JavaScript."
+  (require 'eww)
+  (let ((browse-url-browser-function #'eww-browse-url))
+    (apply preview args)))
+
+(after! markdown-mode
+  (when IS-MAC
+    ;; Pandoc is provisioned by install.sh. Disallow raw HTML from the source
+    ;; document and keep preview inside Emacs instead of launching a browser.
+    (setq markdown-command "pandoc --from=markdown-raw_html --to=html")
+    (advice-add #'markdown-preview :around #'my/markdown-preview-in-eww-a)
+    (advice-add #'markdown-export-and-preview :around #'my/markdown-preview-in-eww-a)))
 
 ;; Remote editing: TRAMP tuning + tailnet host picker / persistent tmux terminals
 (load! "config-tramp")

@@ -97,6 +97,10 @@ ping, not the label — ADR-012.)
 
 ## Consequences
 
+- The macOS installer provisions Zig for optional Ghostel source builds and
+  installs Fedora's redistributable Symbola 10.24 into the user's font directory
+  when absent. The font file is checksum-pinned; Pandoc is already in the
+  Homebrew baseline for the Markdown preview path described in ADR-015.
 - Frame creation feels near-instant once the daemon is warm (~50ms).
 - First boot of the daemon after install kicks off a background native-comp queue for all installed packages (5–20 min); UI may feel sluggish until it drains. Check `(length comp-files-queue)` to monitor.
 - `Emacs.app` is no longer in `/Applications`. To start a clean Emacs without the daemon, use `/opt/homebrew/opt/emacs-plus@30/bin/emacs` from a shell.
