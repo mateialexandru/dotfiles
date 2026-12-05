@@ -94,20 +94,28 @@ reconcile existing managed taskbar pins by AppUserModelID, regardless of filenam
 as well as the canonical Doom pin, Start menu and Send to links. Preserve pinning
 choices for unrelated apps; do not create duplicate Doom pins or alter unrelated
 application pins.
-The requested desired taskbar position is now explicit: keep Doom pinned first,
-preserving all other apps' relative order. Reconcile through Windows UI Automation,
-the shell's pin/unpin controls and normal drag-and-drop, never rewriting the binary
-Taskband registry or replacing the user's pin list. Do not launch a daemon merely
-to create a taskbar button during install.
+Taskbar pin membership and position belong to the user. Full installation must
+not pin, unpin or reorder Doom or other apps; an unpinned Doom is a valid state.
+All managed activation paths and graphical frames share the same app identity,
+icon and relaunch metadata, so a user may pin Doom from any managed entry point
+at any time. Never rewrite the binary Taskband registry or replace the user's pin
+list. Only after all tooling and configuration steps succeed, the full install
+uses the existing managed restart
+implementation: notify/count down, save file-backed buffers, stop the verified
+daemon, start the accepted build and verify a visible client frame. Initial setup
+may start when the managed server file is absent; an existing unreachable server
+still fails without launching a duplicate. Do not require a taskbar pin or shell
+input to complete installation.
 Use a read-only shell persistent-pin enumeration to snapshot membership and order
-before and after shortcut reconciliation, pinning, moving or explicit Explorer
-refresh. App buttons and
-shortcut files are not proof of persistent membership. Scope menu discovery and
+before and after shortcut reconciliation or explicit Explorer refresh. App
+buttons and shortcut files are not proof of persistent membership. Scope menu discovery and
 invocation to the intended button and associated popup; repeat focus/target checks
-before input and invocation. A healthy first-position pin receives no input or
-state rewrite even if its metadata changed. Never unpin/re-pin to refresh metadata.
-Search display names do not establish canonical app identity; absent buttons and
-unverifiable menus fail closed rather than targeting a similarly named result.
+before input and invocation in explicit standalone maintenance tools, which are
+not part of full installation. A healthy pin receives no input or state rewrite
+even if its metadata changed. Never unpin/re-pin to refresh metadata.
+Search display names do not establish canonical app identity; failed managed
+activation, ambiguous buttons and unverifiable menus fail closed rather than
+targeting a similarly named result.
 The shell enumeration interface is undocumented and read-only; unsupported builds
 must fail explicitly without registry fallback. Never infer or reconstruct missing
 user pins. An unavailable desktop or changed unrelated persistent pin order is an

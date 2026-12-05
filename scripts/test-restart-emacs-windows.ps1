@@ -58,7 +58,7 @@ try {
                 }
                 $state.Events.Add('probe')
                 Assert-True ($Expression -match 'daemonp') 'Restart did not verify daemon mode'
-                if ($state.Case -eq 'unreachable') { throw 'server unreachable' }
+                if ($state.Case -in @('unreachable', 'unreachable-with-start')) { throw 'server unreachable' }
                 if ($state.Case -eq 'not-daemon') { return 'nil' }
                 if ($state.Case -eq 'invalid-pid') { return 'not a PID' }
                 return '12345'
@@ -115,18 +115,26 @@ try {
         }
         function Open-DotfilesDoom {
             $state.Events.Add('open')
-            if ($state.Case -eq 'startup-failure') { throw 'startup failed' }
+            if ($state.Case -in @('startup-failure', 'initial-startup-failure')) { throw 'startup failed' }
             $state.Started = $true
         }
         foreach ($case in @('default', 'zero', 'custom', 'force', 'quit-failure', 'unreachable', 'not-daemon',
                 'invalid-pid', 'wrong-process', 'wrong-session', 'missing-notifier', 'notification-failure',
                 'countdown-cancelled', 'save-failure', 'save-unconfirmed', 'stop-failure', 'stop-timeout',
-                'startup-failure', 'same-pid', 'missing-gui', 'gui-delay', 'what-if')) {
+                'startup-failure', 'same-pid', 'missing-gui', 'gui-delay', 'what-if',
+                'initial-start', 'initial-startup-failure', 'start-existing', 'unreachable-with-start', 'what-if-start')) {
             $state.Clear()
             $state.Case = $case
             $state.Events = [Collections.Generic.List[string]]::new()
             $state.Started = $false
             $state.Stopped = $false
+            $serverFile = Join-Path $fixture '.config\emacs\server\server'
+            if ($case -in @('start-existing', 'unreachable-with-start')) {
+                New-Item -ItemType Directory -Path (Split-Path $serverFile) -Force | Out-Null
+                New-Item -ItemType File -Path $serverFile -Force | Out-Null
+            } elseif (Test-Path -LiteralPath $serverFile) {
+                Remove-Item -LiteralPath $serverFile
+            }
             $failure = $null
             try {
                 switch ($case) {
@@ -134,14 +142,21 @@ try {
                     'custom' { Restart-DotfilesDoom -Seconds 30 }
                     'missing-gui' { Restart-DotfilesDoom -GuiTimeoutSeconds 0 }
                     'what-if' { Restart-DotfilesDoom -WhatIf }
+                    'what-if-start' { Restart-DotfilesDoom -StartIfMissing -WhatIf }
+                    { $_ -in @('initial-start', 'initial-startup-failure', 'start-existing', 'unreachable-with-start') } {
+                        Restart-DotfilesDoom -StartIfMissing
+                    }
                     default { Restart-DotfilesDoom }
                 }
             } catch { $failure = $_ }
-            $success = $case -in @('default', 'zero', 'custom', 'force', 'quit-failure', 'gui-delay', 'what-if')
+            $success = $case -in @('default', 'zero', 'custom', 'force', 'quit-failure', 'gui-delay', 'what-if',
+                'initial-start', 'start-existing', 'what-if-start')
             Assert-True (($null -eq $failure) -eq $success) "Unexpected result for ${case}: $failure"
             $events = $state.Events -join ','
-            if ($case -eq 'what-if') {
+            if ($case -in @('what-if', 'what-if-start')) {
                 Assert-True ($events -eq '') 'WhatIf touched the daemon'
+            } elseif ($case -eq 'initial-start') {
+                Assert-True ($events -eq 'open,new-pid,gui') "Initial setup attempted a restart or missed readiness: $events"
             } elseif ($success) {
                 $delay = if ($case -eq 'zero') { 0 } elseif ($case -eq 'custom') { 30 } else { 10 }
                 Assert-True ($state.Notice.Contains("in ${delay}s")) 'Notification lost the countdown'
@@ -150,7 +165,7 @@ try {
                     $(if ($case -in @('force', 'quit-failure')) { 'force,wait,' }) + 'open,new-pid,gui,' +
                     $(if ($case -eq 'gui-delay') { 'gui-wait,gui,' }) + 'dispose'
                 Assert-True ($events -eq $expected) "Unexpected restart order for ${case}: $events"
-            } elseif ($case -in @('startup-failure', 'same-pid', 'missing-gui')) {
+            } elseif ($case -in @('startup-failure', 'same-pid', 'missing-gui', 'initial-startup-failure')) {
                 Assert-True (@($state.Events | Where-Object { $_ -eq 'open' }).Count -eq 1) 'Retried daemon launch after failure'
             } else {
                 Assert-True ('open' -notin $state.Events) "Started replacement after ${case}: $events"

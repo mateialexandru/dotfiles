@@ -395,23 +395,28 @@ stale. This briefly resets the taskbar and can close Explorer folder windows.
 Emacs remains running. Repeating the same command with a current pin does not
 restart Explorer: a successful refresh records the managed pin configuration and
 shell process. An uninspectable taskbar is not reported as healthy.
-Setup's taskbar policy keeps Doom pinned as the **first application**, moving only
-Doom. It snapshots the shell's persistent pin membership/order before and after
-changes, including shortcut reconciliation and explicit Explorer refresh;
-visible running buttons and `.lnk` files are not proof of pinning. Other pins must
-remain unchanged. The installer never reconstructs missing unrelated pins or
-writes the binary Taskband registry.
-Healthy first-position pins are a no-input no-op, even when launcher metadata
-changes; metadata changes no longer cause unpin/re-pin. Pin menu actions require
-verified association with the intended app and shell. Windows Search names alone
-are insufficient: an absent taskbar button or an unverifiable shell API/menu fails
-explicitly without guessing or starting Emacs. An unlocked interactive desktop is
-required. Icon-cache repair remains the explicit `-RefreshTaskbar` operation.
+**Pinning and taskbar position belong to you.** Setup does not create, remove, or
+reorder pins, and an unpinned Doom is a valid installation. Open any managed Doom
+entry point and pin it whenever you want: its application identity, icon and
+relaunch command stay consistent with the other managed entry points. Setup
+snapshots persistent pin membership/order around shortcut reconciliation and
+explicit Explorer refresh, preserving your choices. It never rewrites the binary
+Taskband registry or unpins/re-pins an app to refresh its metadata.
+After all tooling and configuration steps succeed, the full
+installer notifies with a ten-second countdown, saves file-backed buffers,
+restarts the managed Doom daemon, and opens its client window.
+First-time setup starts the daemon when no managed server file exists. A failed
+save or an existing unreachable server aborts rather than risking a second daemon.
+Restart uses the existing `sys restart` implementation and singleton launcher;
+non-file buffers and running jobs are not preserved. An interactive desktop is
+required for the client window, but no taskbar input is attempted.
+Icon-cache repair remains the explicit `-RefreshTaskbar` operation.
 Closing the last client leaves the daemon running; a standalone GUI
 server can also be reused without becoming a daemon. Busy/starting servers get a
 two-minute readiness timeout rather than a second daemon; startup errors show a dialog.
 
-Nothing starts during install or at sign-in, and no Desktop shortcut is created.
+Before successful final restart/client activation, setup starts no editor session.
+Nothing starts at sign-in, and no Desktop shortcut is created.
 Accepting a later build refreshes managed entries. Explicit client server arguments
 and `EMACS_SERVER_FILE` take precedence. Explorer actions live in the classic menu
 (Windows 11: **Show more options** or Shift+F10); Send to is not Windows Share.

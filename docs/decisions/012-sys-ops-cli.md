@@ -59,6 +59,13 @@ Failed operations never receive a completion receipt. These receipts are not
 package approval or a substitute for health checks. Private layer hooks must
 follow the same idempotency contract.
 
+After all Windows full-install steps succeed, installation deliberately refreshes
+the editor session even when generated configuration is unchanged: reuse the
+managed restart/save path and verify its client window. Taskbar pinning and order
+remain user-owned; installation does not create or move pins. Initial setup may
+start an absent daemon when no managed server file exists. Health checks do not restart the editor, and
+installation failures do not proceed to this final lifecycle step.
+
 Windows managed scripts require PowerShell 7.3+ (`pwsh`), including bootstrap.
 See ADR-024 for the single source-built Emacs and matching client workflow.
 

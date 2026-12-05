@@ -654,6 +654,55 @@ param([switch]$AllowPyrightDownloads, [string]$PyrightVersion, [switch]$AllowRuf
         Write-Host "PASS: download consent and version forwarding to $childName"
     }
     & {
+        $installAst = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $root '..\install.ps1'), [ref]$tokens, [ref]$errors)
+        Assert-True (-not $errors) 'The full installer must parse before testing its lifecycle.'
+        $fixtureRoot = Join-Path ([IO.Path]::GetTempPath()) "dotfiles-completion-$([guid]::NewGuid().ToString('N'))"
+        $fixtureScripts = Join-Path $fixtureRoot 'scripts'
+        [void][IO.Directory]::CreateDirectory($fixtureScripts)
+        $state = @{ Calls = [Collections.Generic.List[string]]::new(); Case = ''; Complete = $false }
+        function git { $global:LASTEXITCODE = 0; 'true' }
+        function Write-Host {
+            param($Object, $ForegroundColor)
+            if ($Object -like '*Dotfiles installation complete!*') { $state.Complete = $true }
+        }
+        try {
+            $names = $installAst.FindAll({
+                param($node)
+                $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+                $node.Value -like '*.ps1' -and [IO.Path]::GetFileName($node.Value) -ceq $node.Value
+            }, $true) | ForEach-Object Value | Sort-Object -Unique
+            foreach ($name in $names) {
+                [IO.File]::WriteAllText((Join-Path $fixtureScripts $name), @'
+param([switch]$StartIfMissing)
+$name = $MyInvocation.MyCommand.Name
+$state.Calls.Add($name)
+if ($name -eq 'restart-emacs-windows.ps1' -and -not $StartIfMissing) { throw 'Initial installation must support an absent daemon.' }
+if ($name -eq 'install-emacs-taskbar.ps1') { throw 'Pinning belongs to the user, not the installer.' }
+if (($state.Case -eq 'dependency-failure' -and $name -eq 'install-prerequisites.ps1') -or
+    ($state.Case -eq 'restart-failure' -and $name -eq 'restart-emacs-windows.ps1')) { throw 'Expected lifecycle fixture failure.' }
+'@)
+            }
+            $install = [scriptblock]::Create($installAst.Extent.Text.Replace('$PSScriptRoot', '$fixtureRoot'))
+            foreach ($case in @('success', 'dependency-failure', 'restart-failure')) {
+                $state.Calls.Clear(); $state.Case = $case; $state.Complete = $false
+                $failure = $null
+                try { & $install } catch { $failure = $_ }
+                Assert-True (($null -eq $failure) -eq ($case -eq 'success')) "Unexpected install lifecycle result for ${case}: $failure"
+                Assert-True ($state.Complete -eq ($case -eq 'success')) "Installation reported completion after $case"
+                $restarts = @($state.Calls | Where-Object { $_ -eq 'restart-emacs-windows.ps1' }).Count
+                $pins = @($state.Calls | Where-Object { $_ -eq 'install-emacs-taskbar.ps1' }).Count
+                Assert-True ($restarts -eq [int]($case -ne 'dependency-failure')) "Restart ran after a dependency failure: $case"
+                Assert-True ($pins -eq 0) "The installer attempted to change user pins: $case"
+                if ($case -eq 'success') {
+                    Assert-True ($state.Calls[$state.Calls.Count - 1] -ceq 'restart-emacs-windows.ps1') `
+                        'Restart/client verification must be the final installation step.'
+                }
+            }
+        } finally { Remove-Item -LiteralPath $fixtureRoot -Recurse -Force }
+    }
+    Write-Host 'PASS: full installer final restart/client, user-owned pinning, initial setup and failure propagation'
+    & {
         $prerequisiteAst = [System.Management.Automation.Language.Parser]::ParseFile(
             (Join-Path $root 'install-prerequisites.ps1'), [ref]$tokens, [ref]$errors)
         $gnuplot = $prerequisiteAst.Find({
