@@ -41,10 +41,11 @@ function Invoke-DotfilesEmacs {
     $serverFile = $env:EMACS_SERVER_FILE
     $alternateEditor = $env:ALTERNATE_EDITOR
     $daemon = -not $Client -and [bool]($Arguments -match '^--daemon(?:=[A-Za-z0-9._-]+)?$')
+    $dllDirectory = Set-DotfilesEmacsDllDirectory -Directory (Join-Path $runtime.CompilerRoot 'bin')
     try {
         $PSNativeCommandArgumentPassing = 'Standard'
         $env:EMACS_NATIVE_COMP_ROOT = if ($runtime.NativeCompilation -ne $false) { $runtime.CompilerRoot } else { $null }
-        $env:PATH = "$(Join-Path $runtime.CompilerRoot 'bin');$(Get-DotfilesProcessPath)"
+        $env:PATH = Get-DotfilesEmacsRuntimePath -CompilerRoot $runtime.CompilerRoot
         if ($Client -and -not $env:EMACS_SERVER_FILE) {
             $env:EMACS_SERVER_FILE = Join-Path $env:USERPROFILE '.config\emacs\server\server'
         }
@@ -72,6 +73,7 @@ function Invoke-DotfilesEmacs {
         $env:EMACS_NATIVE_COMP_ROOT = $compiler
         $env:EMACS_SERVER_FILE = $serverFile
         $env:ALTERNATE_EDITOR = $alternateEditor
+        [void](Set-DotfilesEmacsDllDirectory -Directory $dllDirectory)
     }
 }
 
@@ -271,6 +273,50 @@ function Set-DotfilesEmacsActivation {
         ($runtime.NativeCompilation -ne $false).ToString().ToLowerInvariant(),
         (Join-Path $env:USERPROFILE '.config\emacs\server\server'))
     [void](Set-DotfilesInstallContent -Path (Join-Path $directory 'doom-launcher.paths') -Content (($fields -join "`n") + "`n"))
+}
+
+function Set-DotfilesEmacsDllDirectory {
+    param([AllowNull()][string]$Directory)
+    if (-not ('Dotfiles.EmacsDllDirectory' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+namespace Dotfiles {
+    public static class EmacsDllDirectory {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetDllDirectory(uint size, StringBuilder path);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool SetDllDirectory(string path);
+        public static string Swap(string directory) {
+            var previous = new StringBuilder(32768);
+            uint length = GetDllDirectory((uint)previous.Capacity, previous);
+            if (length == 0 && Marshal.GetLastWin32Error() != 0)
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (length >= previous.Capacity)
+                throw new InvalidOperationException("Emacs DLL search directory is too long.");
+            if (!SetDllDirectory(directory))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            return length == 0 ? null : previous.ToString();
+        }
+    }
+}
+'@
+    }
+    $value = if ($Directory) { $Directory } else { $null }
+    [Dotfiles.EmacsDllDirectory]::Swap($value)
+}
+
+function Get-DotfilesEmacsRuntimePath {
+    param(
+        [Parameter(Mandatory)][string]$CompilerRoot,
+        [string]$Path = (Get-DotfilesProcessPath)
+    )
+    $bin = Join-Path $CompilerRoot 'bin'
+    $normalize = { param($entry) $entry.Trim().Trim('"').Replace('/', '\').TrimEnd('\') }
+    $key = & $normalize $bin
+    (@($Path -split ';' | Where-Object { $_ -and (& $normalize $_) -ine $key }) + $bin) -join ';'
 }
 
 function Get-DotfilesProcessPath {

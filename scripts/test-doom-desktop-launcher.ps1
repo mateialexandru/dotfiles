@@ -22,7 +22,10 @@ try {
 use std::{env,fs,io::Write};
 #[cfg(windows)]
 #[link(name="kernel32")]
-extern "system" { fn GetConsoleWindow() -> isize; }
+extern "system" {
+    fn GetConsoleWindow() -> isize;
+    fn GetDllDirectoryW(size: u32, path: *mut u16) -> u32;
+}
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     if args.first().map(|arg|arg.as_str())==Some("--hold-startup-log") {
@@ -30,6 +33,13 @@ fn main() {
         return;
     }
     let path=env::var("DOTFILES_TEST_CALLS").unwrap();
+    let compiler=std::path::PathBuf::from(env::var_os("DOTFILES_TEST_COMPILER_BIN").unwrap());
+    let paths: Vec<_>=env::split_paths(&env::var_os("PATH").unwrap()).collect();
+    assert_eq!(paths.last(),Some(&compiler));
+    assert_eq!(paths.iter().filter(|path| **path==compiler).count(),1);
+    let mut directory = [0u16; 32768];
+    let length = unsafe { GetDllDirectoryW(directory.len() as u32, directory.as_mut_ptr()) };
+    assert_eq!(std::path::PathBuf::from(String::from_utf16(&directory[..length as usize]).unwrap()),compiler);
     let mut file=fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
     let console=unsafe { GetConsoleWindow() };
     writeln!(file,"console={console};alternate={};args={}",env::var("ALTERNATE_EDITOR").unwrap_or_default(),args.join("|")).unwrap();
@@ -77,6 +87,9 @@ try { [IO.File]::WriteAllText($env:DOTFILES_TEST_CHILD_PID, $child.Id.ToString()
         $start.Environment['DOTFILES_TEST_BOOTSTRAP'] = $bootstrapCalls
         $start.Environment['DOTFILES_TEST_ACCEPTED'] = $fake
         $start.Environment['DOTFILES_TEST_CHILD_PID'] = $childPidPath
+        $runtimeBin = Join-Path $fixture 'bin'
+        $start.Environment['DOTFILES_TEST_COMPILER_BIN'] = $runtimeBin
+        $start.Environment['PATH'] = "$runtimeBin;$env:PATH;$runtimeBin"
         $start.Environment['ALTERNATE_EDITOR'] = 'must-not-launch'
         [void]$start.Environment.Remove('EMACS_SERVER_FILE')
         foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }

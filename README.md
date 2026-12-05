@@ -225,6 +225,13 @@ official Python Install Manager through its documented Microsoft Store product,
 then installs standard Python 3.13 from the signed python.org feed.
 Existing suitable runtimes are not upgraded or replaced. Astral's `astral-sh.uv`
 WinGet package supplies uv/uvx; shadowing custom installations fail explicitly.
+Normal shells and Emacs terminals use system CPython (or an explicitly activated
+project venv), not the MSYS2 Python used to build Emacs. Runtime launchers keep
+the compiler's `bin` last on PATH so its DLLs and native compiler remain available
+without taking precedence over normal tools. The inherited Windows DLL search
+directory keeps Emacs libraries ahead of incompatible DLLs
+from other tools, without copying files. Explicit builds and raw diagnostic
+overrides may put the compiler first.
 Setup adds the verified Python directory to the front of the current user's PATH.
 Python and uv discovery probes have a deadline and return loader errors rather
 than opening missing-DLL dialogs. They do not pin `UV_PYTHON` or override project
@@ -237,6 +244,19 @@ Open a new terminal after setup. Run the bootstrap by itself with
 `.\scripts\install-python-runtime.ps1 -AllowDownloads`, or use `-Check` for
 read-only verification. `-PythonSeries 3.14` changes the series provisioned
 **only when no suitable runtime exists**; upgrades remain explicit.
+
+Keep dependencies isolated rather than installing into system/build Python or
+auto-activating a shared device venv. Use `uv add` / `uv run` for a project, or
+PEP 723 metadata for a standalone script. For a one-off script dependency:
+
+```powershell
+uv run --isolated --with todoist-api-python .\scripts\todoist-sync.py
+```
+
+Run from the checkout containing that script. `--with` provides the dependency
+in a uv-managed environment backed by installed Python, without changing the
+base interpreter. Prefer declaring recurring dependencies in project or script
+metadata instead of having scripts run `pip install` themselves.
 Other installer stages can still rebuild or provision tools; this is not an
 offline or universally non-admin operation.
 An existing BurntToast notification module is reused. If it is missing, Windows

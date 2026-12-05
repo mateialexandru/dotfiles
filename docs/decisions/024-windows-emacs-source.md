@@ -47,6 +47,14 @@ The installer atomically reconciles `doom-launcher.paths` alongside the binaries
 with the accepted runtime, compiler, default server and bootstrap paths. Track
 every frontend as a required Rust package output, not only the primary binary.
 Warm activation probes and invokes the accepted native client without PowerShell.
+Move the accepted compiler's `bin` to the end of runtime PATH, removing inherited
+duplicates. This keeps system Python and active project environments ahead of
+build tools while retaining access to runtime DLLs and the native compiler.
+Use `SetDllDirectoryW` to give the compiler's DLLs precedence independently of
+PATH; Windows propagates this search directory to child processes. PowerShell
+restores its previous DLL directory after launching or on failure.
+Do not copy runtime DLLs or add a separate runtime-library manifest. The explicit
+build environment and deliberate raw diagnostic overrides remain compiler-first.
 Only absent ordinary sessions invoke PowerShell 7.3+ with `CREATE_NO_WINDOW`, under
 the existing singleton startup lock. The ensure-only bootstrap starts no frame;
 the native frontend performs the requested open afterwards. Send bootstrap output

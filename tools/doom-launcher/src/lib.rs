@@ -57,13 +57,30 @@ impl Configuration {
     fn command(&self, executable: &Path, hidden: bool) -> Result<Command, String> {
         let mut command = Command::new(executable);
         command.env_remove("ALTERNATE_EDITOR");
-        let mut paths = vec![self.compiler.join("bin")];
-        if let Some(path) = std::env::var_os("PATH") {
-            paths.extend(std::env::split_paths(&path));
-        }
-        let path = std::env::join_paths(paths)
+        let path = runtime_path(&self.compiler, std::env::var_os("PATH").as_deref())
             .map_err(|error| format!("Invalid Emacs runtime PATH: {error}"))?;
         command.env("PATH", path);
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn SetDllDirectoryW(path: *const u16) -> i32;
+            }
+            let directory: Vec<_> = self
+                .compiler
+                .join("bin")
+                .as_os_str()
+                .encode_wide()
+                .chain(Some(0))
+                .collect();
+            if unsafe { SetDllDirectoryW(directory.as_ptr()) } == 0 {
+                return Err(format!(
+                    "Cannot set Emacs DLL directory: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+        }
         if self.native {
             command.env("EMACS_NATIVE_COMP_ROOT", &self.compiler);
         } else {
@@ -78,6 +95,29 @@ impl Configuration {
         let _ = hidden;
         Ok(command)
     }
+}
+
+fn runtime_path(
+    compiler: &Path,
+    inherited: Option<&OsStr>,
+) -> Result<OsString, std::env::JoinPathsError> {
+    let bin = compiler.join("bin");
+    let normalize = |path: &Path| {
+        path.to_string_lossy()
+            .trim()
+            .trim_matches('"')
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_ascii_lowercase()
+    };
+    let key = normalize(&bin);
+    std::env::join_paths(
+        inherited
+            .into_iter()
+            .flat_map(std::env::split_paths)
+            .filter(|path| !path.as_os_str().is_empty() && normalize(path) != key)
+            .chain(std::iter::once(bin)),
+    )
 }
 
 #[derive(Debug, PartialEq)]
@@ -468,6 +508,35 @@ mod tests {
     use super::*;
     fn args(values: &[&str]) -> Vec<OsString> {
         values.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn compiler_path_follows_system_tools_and_active_environments() {
+        let compiler = Path::new("private-compiler");
+        let bin = compiler.join("bin");
+        let alternate =
+            PathBuf::from(bin.to_string_lossy().replace('\\', "/").to_uppercase() + "/");
+        let inherited = std::env::join_paths([
+            bin.as_path(),
+            Path::new("project-venv"),
+            Path::new("system-python"),
+            alternate.as_path(),
+        ])
+        .unwrap();
+        let actual = runtime_path(compiler, Some(&inherited)).unwrap();
+        assert_eq!(
+            std::env::split_paths(&actual).collect::<Vec<_>>(),
+            vec![
+                PathBuf::from("project-venv"),
+                PathBuf::from("system-python"),
+                bin.clone(),
+            ]
+        );
+        assert_eq!(runtime_path(compiler, Some(&actual)).unwrap(), actual);
+        assert_eq!(
+            std::env::split_paths(&runtime_path(compiler, None).unwrap()).collect::<Vec<_>>(),
+            vec![bin]
+        );
     }
 
     #[test]

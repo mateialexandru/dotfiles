@@ -331,6 +331,12 @@ if ($PathValue -cne 'C:\space path\' -or $QuotedValue -cne 'say "hi"') { exit 2 
 if ($WithoutNative) {
     if ($env:EMACS_NATIVE_COMP_ROOT -or "$RuntimeRoot\bin" -notin ($env:PATH -split ';')) { exit 3 }
 } elseif (-not $env:EMACS_NATIVE_COMP_ROOT -or "$env:EMACS_NATIVE_COMP_ROOT\bin" -notin ($env:PATH -split ';')) { exit 3 }
+$runtimeBin = if ($WithoutNative) { "$RuntimeRoot\bin" } else { "$env:EMACS_NATIVE_COMP_ROOT\bin" }
+if (($env:PATH -split ';')[-1] -ine $runtimeBin) { exit 5 }
+Add-Type 'using System.Text; using System.Runtime.InteropServices; public static class DllDirectoryProbe { [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern uint GetDllDirectory(uint size, StringBuilder path); }'
+$dllDirectory = [Text.StringBuilder]::new(32768)
+[void][DllDirectoryProbe]::GetDllDirectory($dllDirectory.Capacity, $dllDirectory)
+if ($dllDirectory.ToString() -ine $runtimeBin) { exit 6 }
 if ($ExpectedServer -and $env:EMACS_SERVER_FILE -cne $ExpectedServer) { exit 4 }
 'captured-output'
 exit $Result
@@ -347,6 +353,14 @@ exit $Result
             '-QuotedValue', 'say "hi"', '-Result')
         $beforePath = $env:PATH
         $beforeCompiler = $env:EMACS_NATIVE_COMP_ROOT
+        $beforeDllDirectory = Set-DotfilesEmacsDllDirectory -Directory $null
+        [void](Set-DotfilesEmacsDllDirectory -Directory $beforeDllDirectory)
+        $compilerBin = "$fixture\compiler\bin"
+        $polluted = "$compilerBin;C:\project\.venv\Scripts;C:\system-python;$($compilerBin.Replace('\', '/').ToUpperInvariant())/"
+        $pathOptions = @{ CompilerRoot = "$fixture\compiler" }
+        $clean = Get-DotfilesEmacsRuntimePath @pathOptions -Path $polluted
+        Assert-True ($clean -ceq "C:\project\.venv\Scripts;C:\system-python;$compilerBin") 'Compiler Python shadows project/system Python'
+        Assert-True ($clean -ceq (Get-DotfilesEmacsRuntimePath @pathOptions -Path $clean)) 'Runtime PATH repair is not idempotent'
         foreach ($gui in @($false, $true)) {
             $output = Invoke-DotfilesEmacs -Gui:$gui -Arguments ($arguments + '0')
             if (-not $gui) { Assert-True ($output -eq 'captured-output') 'Console output was lost' }
@@ -354,6 +368,8 @@ exit $Result
             try { Invoke-DotfilesEmacs -Gui:$gui -Arguments ($arguments + '9') } catch { $failed = $_ -match 'exit 9' }
             Assert-True $failed 'Process failure was hidden'
             Assert-True ($env:PATH -eq $beforePath -and $env:EMACS_NATIVE_COMP_ROOT -eq $beforeCompiler) 'Launcher leaked environment'
+            $restoredDllDirectory = Set-DotfilesEmacsDllDirectory -Directory $beforeDllDirectory
+            Assert-True ([string]$restoredDllDirectory -ceq [string]$beforeDllDirectory) 'Launcher leaked its DLL search directory'
         }
         $script:fixtureNativeCompilation = $false
         try {

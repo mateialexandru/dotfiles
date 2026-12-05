@@ -95,6 +95,18 @@ blocking onboarding on a modal missing-DLL dialog. This does not set `UV_PYTHON`
 uv still performs its normal discovery and honors project version requests.
 Machine-wide stale PATH entries are not silently rewritten by the bootstrap.
 
+Emacs runtime launchers move the accepted MSYS2 compiler's `bin` to the end of
+PATH, removing inherited duplicates. Its DLLs and native compiler remain
+available without copying runtime libraries or changing the activation manifest.
+Set Windows' inherited DLL search directory to the compiler's `bin` so unrelated
+PATH entries cannot supply incompatible Emacs DLLs; restore it in the parent shell.
+Build-tool Python must not shadow system CPython or an explicitly activated
+project environment in Emacs or its child terminals. Explicit builds and raw
+diagnostics may use compiler-first environments. Do not auto-activate a shared
+device venv: projects use their own `.venv`; standalone scripts use PEP 723 metadata
+or `uv run --isolated --with` dependencies. Script startup must not install
+packages into its base interpreter.
+
 **uv owns Python dependency resolution and, outside Windows, runtime downloads. Global Python
 editor tools are Pyright and Ruff; Ruff is the single style/lint binary. On
 macOS/Linux, Pipenv and the maintained nose-py3 fork provide optional commands

@@ -14,9 +14,11 @@ $names = @('EMACSDIR', '__DOOMSH', '__DOOMPID', '__DOOMSTEP', '__DOOMGEOM', '__D
     'EMACS_NATIVE_COMP_ROOT')
 $saved = @{}
 foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
+$dllDirectoryChanged = $false
 try {
     $env:PATH = Get-DotfilesProcessPath
     $runtimeRoot = $env:EMACS_NATIVE_COMP_ROOT
+    $selected = $null
     if (-not $EmacsExecutable) {
         $selected = Get-DotfilesEmacsRuntime
         $EmacsExecutable = $selected.Executable
@@ -25,7 +27,13 @@ try {
     }
     $nativeRoot = $env:EMACS_NATIVE_COMP_ROOT
     if ($runtimeRoot) {
-        $env:PATH = "$(Join-Path $runtimeRoot 'bin');$env:PATH"
+        $dllDirectory = Set-DotfilesEmacsDllDirectory -Directory (Join-Path $runtimeRoot 'bin')
+        $dllDirectoryChanged = $true
+        if ($selected) {
+            $env:PATH = Get-DotfilesEmacsRuntimePath -CompilerRoot $runtimeRoot -Path $env:PATH
+        } else {
+            $env:PATH = "$(Join-Path $runtimeRoot 'bin');$env:PATH"
+        }
     }
     $env:EMACSDIR = $DoomDirectory
     $env:__DOOMSH = 'ps1'
@@ -93,4 +101,5 @@ try {
     }
 } finally {
     foreach ($name in $names) { Set-Item -LiteralPath "Env:$name" -Value $saved[$name] }
+    if ($dllDirectoryChanged) { [void](Set-DotfilesEmacsDllDirectory -Directory $dllDirectory) }
 }
