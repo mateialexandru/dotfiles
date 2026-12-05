@@ -126,8 +126,12 @@ if ($args[0] -eq 'install') {
                     ($id -eq 'astral-sh.uv' -and $source -ne 'winget')) { throw 'Wrong authoritative catalog.' }
                 if ($source -eq 'winget' -and
                     ($call -notcontains '--architecture' -or
-                     $call[$call.IndexOf('--architecture') + 1] -ne (Get-DotfilesWindowsArchitecture))) {
-                    throw 'uv must explicitly select the native architecture.'
+                     $call[$call.IndexOf('--architecture') + 1] -ne (Get-DotfilesWindowsArchitecture) -or
+                     $call -notcontains '--scope' -or $call[$call.IndexOf('--scope') + 1] -ne 'user')) {
+                    throw 'uv must explicitly select the native architecture and current-user scope.'
+                }
+                if ($source -eq 'msstore' -and $call -contains '--scope') {
+                    throw 'Python Install Manager must retain Store-managed scope selection.'
                 }
             }
             foreach ($call in $state.managerCalls) {

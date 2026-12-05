@@ -23,11 +23,11 @@ function Install-OfficialPackage {
     if (-not $AllowDownloads) {
         throw "$Id is missing. Rerun scripts\install-python-runtime.ps1 -AllowDownloads to authorize provisioning."
     }
-    # Store bundles select their own applicable architecture.
-    $architectureArguments = if ($Source -eq 'winget') {
-        @('--architecture', (Get-DotfilesWingetArchitecture -Id $Id))
+    # Store bundles select their own architecture; uv installs for the current user.
+    $platformArguments = if ($Source -eq 'winget') {
+        @('--architecture', (Get-DotfilesWingetArchitecture -Id $Id), '--scope', 'user')
     } else { @() }
-    & winget install --id $Id --exact --source $Source --no-upgrade @architectureArguments `
+    & winget install --id $Id --exact --source $Source --no-upgrade @platformArguments `
         --accept-source-agreements --accept-package-agreements --disable-interactivity | Out-Host
     if ($LASTEXITCODE -notin @(0, -1978335189, -1978335135)) {
         throw "WinGet failed for $Id (exit $LASTEXITCODE). No alternate source was attempted."

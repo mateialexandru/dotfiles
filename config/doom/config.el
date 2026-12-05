@@ -376,22 +376,6 @@ The first that exists is opened; the first in the list is what gets created.")
 ;; Feature modules
 (load! "config-devdocs")
 
-(defun my/nov-reading-style ()
-  "Give EPUB prose and headings a readable, book-like hierarchy."
-  (when (find-font (font-spec :family "Libron"))
-    (face-remap-add-relative 'shr-text :family "Libron"))
-  (face-remap-add-relative 'shr-h1 :height 1.6)
-  (face-remap-add-relative 'shr-h2 :height 1.3)
-  (setq-local line-spacing 0.15))
-
-(use-package! nov
-  :mode ("\\.epub\\'" . nov-mode)
-  :init
-  ;; Let visual-line-mode reflow EPUB text when the window is resized.
-  (setq nov-text-width t)
-  :hook ((nov-mode . visual-line-mode)
-         (nov-mode . my/nov-reading-style)))
-
 (defvar-local my/emureader-reading-mode nil
   "Non-nil while EMuReader uses Space for reading instead of Doom's leader.")
 

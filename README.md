@@ -232,7 +232,15 @@ Foundation publisher signature. When missing, the full installer provisions the
 official Python Install Manager through its documented Microsoft Store product,
 then installs standard Python 3.13 from the signed python.org feed.
 Existing suitable runtimes are not upgraded or replaced. Astral's `astral-sh.uv`
-WinGet package supplies uv/uvx; shadowing custom installations fail explicitly.
+WinGet package supplies uv/uvx in current-user scope for new installations.
+The portable package needs no elevation, though missing runtime dependencies
+can still require it. Existing working WinGet installations are reused in either
+scope; shadowing custom installations fail explicitly. If a broken machine-scoped
+copy takes precedence, have its owner repair it or explicitly migrate through
+WinGet: install `astral-sh.uv` with `--scope user`, then remove the stale
+`--scope machine` installation with administrator consent. Do not change file
+permissions or bypass a protection block. Verify both `uv --version` and
+`uvx --version` before rerunning setup.
 Normal shells and Emacs terminals use system CPython (or an explicitly activated
 project venv), not the MSYS2 Python used to build Emacs. Runtime launchers keep
 the compiler's `bin` last on PATH so its DLLs and native compiler remain available
@@ -568,10 +576,10 @@ MuPDF can misrender fixed-width EPUB tables and MathML. For books you build,
 use flexible table cells and SVG math in a reader-specific edition; keep
 Calibre as a visual reference for complex pages.
 
-`nov-mode` remains available with `M-x nov-mode` for a reflowable, text-focused
-view. It is the default EPUB reader on Linux and Windows. In Nov's Evil normal
-state, use `M-j`/`M-k` (or `]]`/`[[`) for chapters and `t` for the table of
-contents. Nov needs `unzip` on `PATH` and Emacs with `libxml2` support.
+EMuReader is the only configured EPUB reader; Nov is not installed as a fallback.
+Linux and Windows currently have no managed in-Emacs EPUB reader because their
+EMuReader native-module dependencies are not provisioned. Use an external EPUB
+reader on those platforms rather than relying on an unbuilt native module.
 
 
 ## In-buffer completion

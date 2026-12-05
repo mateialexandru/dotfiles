@@ -80,8 +80,14 @@ product `9NQ7512CXL7T`) from the signed python.org Windows feed, default series
 3.13. The repository supplies the feed's required publisher/signature settings.
 No custom runtime downloader, MSI installer or fallback distribution is added.
 Existing suitable runtimes are not upgraded. uv/uvx come from Astral's documented
-WinGet package and retain the existing minimum-version check. Windows setup
-persists `UV_PYTHON_DOWNLOADS=never` and `UV_PYTHON_PREFERENCE=only-system`; uv
+WinGet package and retain the existing minimum-version check. New uv installations
+explicitly use current-user scope and the native architecture, avoiding an
+administrator-owned portable installation. Existing working WinGet installations
+in either scope are preserved. An inaccessible machine installation is not
+silently shadowed or repaired by changing permissions; migrate it explicitly
+through WinGet with administrator consent. No alternate distribution is tried.
+Windows setup persists `UV_PYTHON_DOWNLOADS=never` and
+`UV_PYTHON_PREFERENCE=only-system`; uv
 still manages project virtual environments and dependencies, not Windows base
 runtimes. These settings prohibit uv-managed runtimes, not every third-party
 system Python; infrastructure consumers use the shared signature-checking resolver.

@@ -276,9 +276,10 @@ its immediate neighbors, with the visible page submitted first. Disable
 automatic EPUB reloads and refit after a settled window resize, avoiding a
 full document reload or repeated rendering during frame changes.
 
-Keep Nov available as the reflowable, text-focused fallback and as the default
-EPUB reader on Linux and Windows. Those platforms do not gain EMuReader's
-native dependencies through this decision.
+EMuReader is the only configured EPUB reader; do not install Nov as a fallback.
+Linux and Windows do not gain EMuReader's native dependencies through this
+decision and have no managed in-Emacs EPUB reader. Use an external reader there
+until a native-module provisioning path is supported.
 
 
 ## Consequences

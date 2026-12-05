@@ -16,15 +16,15 @@ try {
     foreach ($case in @(
         'python-existing', 'python-missing', 'python-broken', 'python-download-fails',
         'python-pinned-install', 'python-default-install', 'python-invalid-version',
-        'python-ruff-uv-only', 'gnuplot-existing', 'gnuplot-no-elevation',
-        'gnuplot-cancelled', 'gnuplot-pinned-install', 'gnuplot-catalog-install'
+        'python-ruff-uv-only', 'gnuplot-existing', 'gnuplot-broken', 'gnuplot-no-elevation',
+        'gnuplot-cancelled', 'gnuplot-pinned-install', 'gnuplot-catalog-install', 'gnuplot-repeat-install'
     )) {
         $global:DotfilesPolicyCase = $case
         $global:DotfilesPolicyCalls = @()
-        $global:DotfilesPolicyInstalled = $case -in @('python-existing', 'python-broken', 'gnuplot-existing')
+        $global:DotfilesPolicyInstalled = $case -in @('python-existing', 'python-broken', 'gnuplot-existing', 'gnuplot-broken')
         $expectedFailure = $case -in @(
             'python-missing', 'python-broken', 'python-download-fails', 'python-invalid-version',
-            'python-ruff-uv-only', 'gnuplot-no-elevation', 'gnuplot-cancelled'
+            'python-ruff-uv-only', 'gnuplot-no-elevation', 'gnuplot-cancelled', 'gnuplot-broken'
         )
         & {
             function pyright {
@@ -32,7 +32,10 @@ try {
                 'pyright 1.1.414'
             }
             function ruff { $global:LASTEXITCODE = 0; 'ruff 0.16.7' }
-            function gnuplot { $global:LASTEXITCODE = 0; 'gnuplot 6.0 patchlevel 4' }
+            function gnuplot {
+                $global:LASTEXITCODE = if ($global:DotfilesPolicyCase -eq 'gnuplot-broken') { 1 } else { 0 }
+                'gnuplot 6.0 patchlevel 4'
+            }
             function Get-Command($Name, $ErrorAction, $CommandType) {
                 if ($global:DotfilesPolicyInstalled -or
                     ($Name -eq 'ruff' -and $global:DotfilesPolicyCase -in @('python-download-fails', 'python-pinned-install', 'python-default-install', 'python-invalid-version')) -or
@@ -49,6 +52,9 @@ try {
             function winget {
                 $global:DotfilesPolicyCalls += ,@($args)
                 $global:LASTEXITCODE = if ($global:DotfilesPolicyCase -eq 'gnuplot-cancelled') { 2 } else { 0 }
+                if ($global:DotfilesPolicyCase -eq 'gnuplot-repeat-install') {
+                    Set-Variable -Name DotfilesPolicyInstalled -Scope Global -Value $true
+                }
             }
 
             $failure = $null
@@ -67,9 +73,12 @@ try {
                         & (Join-Path $root 'install-python-tools.ps1')
                     }
                 } else {
-                    $options = @{ AllowElevation = $case -in @('gnuplot-cancelled', 'gnuplot-pinned-install', 'gnuplot-catalog-install') }
-                    if ($case -ne 'gnuplot-catalog-install') { $options.Version = '6.0 patchlevel 4' }
+                    $options = @{ AllowElevation = $case -in @('gnuplot-cancelled', 'gnuplot-pinned-install', 'gnuplot-catalog-install', 'gnuplot-repeat-install') }
+                    if ($case -notin @('gnuplot-catalog-install', 'gnuplot-repeat-install')) { $options.Version = '6.0 patchlevel 4' }
                     & (Join-Path $root 'install-gnuplot.ps1') @options
+                    if ($case -eq 'gnuplot-repeat-install') {
+                        & (Join-Path $root 'install-gnuplot.ps1') @options
+                    }
                 }
             } catch {
                 $failure = $_
@@ -83,6 +92,7 @@ try {
                 'gnuplot-cancelled' { 1 }
                 'gnuplot-pinned-install' { 1 }
                 'gnuplot-catalog-install' { 1 }
+                'gnuplot-repeat-install' { 1 }
                 default { 0 }
             }
             Assert-True ($global:DotfilesPolicyCalls.Count -eq $expectedCalls) "Unexpected package-manager calls: $case"
@@ -95,7 +105,7 @@ try {
                     foreach ($arg in @('--no-upgrade', '--scope', 'machine', '--source', 'winget')) {
                         Assert-True ($call -contains $arg) "Missing WinGet safeguard: $arg"
                     }
-                    if ($case -eq 'gnuplot-catalog-install') {
+                    if ($case -in @('gnuplot-catalog-install', 'gnuplot-repeat-install')) {
                         Assert-True ($call -notcontains '--version') 'Default Gnuplot install must use catalog release selection'
                     } else {
                         Assert-True ($call[$call.IndexOf('--version') + 1] -eq '6.0 patchlevel 4') 'Gnuplot override was not forwarded'
@@ -704,7 +714,9 @@ param([switch]$AllowPyrightDownloads, [string]$PyrightVersion, [switch]$AllowRuf
     $unixSource = [IO.File]::ReadAllText((Join-Path $root '..\install.sh'))
     $pythonSetup = [regex]::Match($unixSource, '(?s)# --- Python Tooling.*?(?=# --- Editor Setup ---)').Value
     Assert-True ([bool]$pythonSetup) 'Unix Python setup block not found'
-    foreach ($case in @('existing', 'fresh', 'pinned', 'opt-out', 'ruff-opt-out', 'pyright-opt-out', 'broken', 'install-failure', 'ruff-install-failure')) {
+    foreach ($case in @('existing', 'fresh', 'pinned', 'opt-out', 'ruff-opt-out', 'pyright-opt-out',
+                        'broken', 'install-failure', 'ruff-install-failure', 'optional-skipped',
+                        'pipenv-install-failure', 'nose-install-failure')) {
         $harness = @'
 set -euo pipefail
 fixture_case="$1"
@@ -715,20 +727,29 @@ RUFF_VERSION=''
 [[ "$fixture_case" != opt-out ]] || ALLOW_UV_DOWNLOADS=false
 [[ "$fixture_case" != opt-out && "$fixture_case" != pyright-opt-out ]] || ALLOW_PYRIGHT_DOWNLOADS=false
 [[ "$fixture_case" != ruff-opt-out ]] || ALLOW_UV_DOWNLOADS=false
+[[ "$fixture_case" != optional-skipped ]] || ALLOW_UV_DOWNLOADS=false
 if [[ "$fixture_case" == pinned ]]; then
     PYRIGHT_VERSION=1.1.414
     RUFF_VERSION=0.17.6
 fi
 command() {
-    if [[ "$1" == -v && ( "$2" == pyright || "$2" == ruff ) ]]; then
-        [[ "$fixture_case" == existing || "$fixture_case" == broken ]]
-    else
-        builtin command "$@"
+    if [[ "$1" == -v ]]; then
+        case "$2" in
+            pyright|ruff)
+                [[ "$fixture_case" == existing || "$fixture_case" == broken ||
+                   "$fixture_case" == optional-skipped || "$fixture_case" == pipenv-install-failure ||
+                   "$fixture_case" == nose-install-failure ]]
+                return ;;
+            pipenv|nosetests) [[ "$fixture_case" == existing ]]; return ;;
+        esac
     fi
+    builtin command "$@"
 }
 brew() { [[ "$*" == 'install uv' ]]; }
 pyright() { if [[ "$fixture_case" == broken ]]; then return 7; fi; echo 'pyright fixture'; }
 ruff() { echo 'ruff fixture'; }
+pipenv() { echo 'pipenv fixture'; }
+nosetests() { echo 'nosetests fixture'; }
 npm() {
     [[ "$1 $2" == 'install --global' ]] || return 99
     echo "npm:$3"
@@ -738,9 +759,13 @@ uv() {
     case "$1 $2" in
         'tool dir') echo /tmp/dotfiles-uv-fixture ;;
         'tool install')
-            [[ "$3" == ruff || "$3" == ruff==* ]] || return 99
+            [[ "$3" == ruff || "$3" == ruff==* || "$3" == pipenv || "$3" == nose-py3 ]] || return 99
             echo "uv:$3"
-            if [[ "$fixture_case" == ruff-install-failure ]]; then return 9; fi
+            if [[ ( "$fixture_case" == ruff-install-failure && "$3" == ruff ) ||
+                  ( "$fixture_case" == pipenv-install-failure && "$3" == pipenv ) ||
+                  ( "$fixture_case" == nose-install-failure && "$3" == nose-py3 ) ]]; then
+                return 9
+            fi
             ;;
         'tool uninstall') ;;
         *) echo "Unexpected uv arguments: $*" >&2; return 99 ;;
@@ -753,13 +778,19 @@ uv() {
         Assert-True ($LASTEXITCODE -eq $expectedExit) "Unix $case exit: $LASTEXITCODE : $output"
         $installs = @($output | Where-Object { "$_" -match '^(npm|uv):' })
         $expected = switch ($case) {
-            'fresh' { 'npm:pyright'; 'uv:ruff' }
-            'pinned' { 'npm:pyright@1.1.414'; 'uv:ruff==0.17.6' }
+            'fresh' { 'npm:pyright'; 'uv:ruff'; 'uv:pipenv'; 'uv:nose-py3' }
+            'pinned' { 'npm:pyright@1.1.414'; 'uv:ruff==0.17.6'; 'uv:pipenv'; 'uv:nose-py3' }
             'ruff-opt-out' { 'npm:pyright' }
             'install-failure' { 'npm:pyright' }
             'ruff-install-failure' { 'npm:pyright'; 'uv:ruff' }
+            'pipenv-install-failure' { 'uv:pipenv' }
+            'nose-install-failure' { 'uv:pipenv'; 'uv:nose-py3' }
         }
         Assert-True (($installs -join '|') -ceq ($expected -join '|')) "Unexpected Unix downloads for ${case}: $output"
+        if ($case -eq 'optional-skipped') {
+            Assert-True (@($output | Where-Object { "$_" -match '^Skipping optional (pipenv|nosetests)' }).Count -eq 2) `
+                'The legacy download opt-out must skip both optional tools without failing existing editor tools.'
+        }
         Write-Host "PASS: Unix Python tool provisioning $case"
     }
     $helpOutput = @(& $bash -c $unixSource -- --help 2>&1)

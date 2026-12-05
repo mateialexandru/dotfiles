@@ -82,10 +82,7 @@
 ;; Offline DevDocs viewer; documents are downloaded into Doom's profile data.
 (package! devdocs)
 
-;; Read EPUB ebooks inside Emacs.
-(package! nov)
-
-;; MuPDF-backed EPUB reader on macOS. Keep nov for the text-only fallback.
+;; MuPDF-backed EPUB reader on macOS.
 ;; Include the native module and its sources in Straight's build directory.
 (when (eq system-type 'darwin)
   (package! emureader
