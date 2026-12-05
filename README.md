@@ -194,6 +194,14 @@ compilation, leaving its upstream checkout clean for subsequent upgrades.
 
 Run `sys check` afterwards to verify the environment.
 
+PowerShell host profiles delegate to local files under
+`%LOCALAPPDATA%\PowerShell\{5,7}\profile.ps1`, outside OneDrive. Rerun
+`.\scripts\setup-profile.ps1` to repair a stub whose local target is missing;
+existing local content is preserved, including with `-Force`.
+For the PowerShell 7 Emacs helpers, dot-source `config\shell\doom.ps1` from
+that local profile. Offline profile checks:
+`pwsh -NoProfile -File scripts\test-setup-profile.ps1`.
+
 Windows prerequisite installs preserve existing WinGet packages (`--no-upgrade`)
 and existing npm tools. A missing native SDK is reinstalled even if an incomplete
 SDK bundle is still registered; working SDKs are left alone.

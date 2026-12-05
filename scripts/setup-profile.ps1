@@ -22,17 +22,22 @@ function Move-ProfileLocal {
         New-Item -ItemType Directory -Path $localDir -Force | Out-Null
     }
 
-    # Already a stub - nothing to do
-    if ((Test-Path $RoamingProfile) -and -not $Force) {
+    $isStub = $false
+    if (Test-Path $RoamingProfile) {
         $content = Get-Content $RoamingProfile -Raw -ErrorAction SilentlyContinue
-        if ($content -and $content.Contains($LocalProfile)) {
+        $isStub = $content -and $content.Contains($LocalProfile)
+        if ($isStub -and -not $Force) {
+            if (-not (Test-Path $LocalProfile)) {
+                New-Item -ItemType File -Path $LocalProfile -Force | Out-Null
+                Write-Host "${Label}: restored missing local profile at $LocalProfile" -ForegroundColor Green
+            }
             Write-Host "${Label}: already using local profile" -ForegroundColor Gray
             return
         }
     }
 
     # Migrate existing content to local profile
-    if (Test-Path $RoamingProfile) {
+    if ((Test-Path $RoamingProfile) -and -not $isStub) {
         $existing = Get-Content $RoamingProfile -Raw -ErrorAction SilentlyContinue
         if ($existing -and $existing.Trim().Length -gt 0) {
             if (Test-Path $LocalProfile) {
@@ -62,6 +67,7 @@ function Move-ProfileLocal {
     $stub = "# Stub - real profile lives outside OneDrive to avoid sync overhead.`n" +
             "# Edit: $LocalProfile`n" +
             "if (Test-Path `"$LocalProfile`") { . `"$LocalProfile`" }"
+    New-Item -ItemType Directory -Path (Split-Path $RoamingProfile) -Force | Out-Null
     Set-Content -Path $RoamingProfile -Value $stub
     Write-Host "${Label}: stub written at $RoamingProfile" -ForegroundColor Green
 }
